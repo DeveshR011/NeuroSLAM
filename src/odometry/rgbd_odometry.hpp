@@ -1,0 +1,75 @@
+#pragma once
+
+#include <optional>
+
+#include "core/camera.hpp"
+#include "core/frame.hpp"
+#include "core/pose.hpp"
+#include "features/features.hpp"
+#include "odometry/pnp.hpp"
+
+namespace neuroslam {
+
+struct OdometryParams {
+  float match_ratio = 0.8f;
+  double min_depth_m = 0.1;  // Kinect depth outside this range is unreliable
+  double max_depth_m = 6.0;
+
+  // A tracked frame becomes the new keyframe (tracking reference) once it has
+  // moved this far from the current keyframe, or when it tracked with few
+  // inliers. All zeros = every frame is a keyframe (frame-to-frame odometry).
+  double keyframe_translation_m = 0.10;
+  double keyframe_rotation_deg = 10.0;
+  int keyframe_min_inliers = 150;
+
+  PnpParams pnp;
+
+  static OdometryParams frameToFrame() {
+    OdometryParams p;
+    p.keyframe_translation_m = 0.0;
+    p.keyframe_rotation_deg = 0.0;
+    return p;
+  }
+};
+
+enum class TrackStatus {
+  Initialized,  // first frame: defines the world frame
+  Tracked,      // pose estimated against the current keyframe
+  Lost          // estimation failed; pose is the last known one
+};
+
+struct TrackResult {
+  TrackStatus status = TrackStatus::Lost;
+  Pose T_world_cam = Pose::Identity();
+  bool is_keyframe = false;
+  int correspondences = 0;  // descriptor matches with valid keyframe depth
+  int inliers = 0;
+};
+
+/// Keyframe-based RGB-D visual odometry. Keypoints of the current keyframe are
+/// lifted to 3D with its depth image; each new frame's pose is the PnP solution
+/// against those points. Tracking against a keyframe instead of the previous
+/// frame stops small per-frame errors from accumulating while the camera
+/// moves slowly. On failure the keyframe is kept and the next frame retries.
+class RgbdOdometry {
+ public:
+  explicit RgbdOdometry(const CameraIntrinsics& camera, const OdometryParams& params = {});
+
+  TrackResult track(const RgbdFrame& frame, const Features& features);
+
+ private:
+  struct Keyframe {
+    Features features;
+    cv::Mat depth;
+    Pose T_world_cam;
+  };
+
+  bool needsNewKeyframe(const Pose& T_kf_cur, int inliers) const;
+
+  CameraIntrinsics camera_;
+  OdometryParams params_;
+  std::optional<Keyframe> keyframe_;
+  Pose last_pose_ = Pose::Identity();
+};
+
+}  // namespace neuroslam

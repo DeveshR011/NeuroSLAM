@@ -1,0 +1,16 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "neuroslam",
+  "version": "0.1.0",
+  "builtin-baseline": "e1ff419d28c7f0a94abaf0a848fe0aeeb69b2de3",
+  "dependencies": [
+    {
+      "name": "opencv4",
+      "default-features": false,
+      "features": ["calib3d", "intrinsics", "png", "thread"]
+    },
+    "eigen3",
+    "gtest",
+    "nanoflann"
+  ]
+}

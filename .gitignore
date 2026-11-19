@@ -1,0 +1,7 @@
+/build/
+/vcpkg_installed/
+/data/
+/results/
+/third_party/
+/models/
+CMakeUserPresets.json

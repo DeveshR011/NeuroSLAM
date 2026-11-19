@@ -1,0 +1,151 @@
+#include <cmath>
+#include <random>
+
+#include <gtest/gtest.h>
+#include <opencv2/calib3d.hpp>
+
+#include "odometry/pnp.hpp"
+#include "odometry/rgbd_odometry.hpp"
+
+using namespace neuroslam;
+
+namespace {
+
+const CameraIntrinsics kFr1{517.3, 516.5, 318.6, 255.3, {0.2624, -0.9531, -0.0054, 0.0026, 1.1633}};
+
+Pose makePose(const Eigen::Vector3d& axis_angle, const Eigen::Vector3d& t) {
+  Pose T = Pose::Identity();
+  if (axis_angle.norm() > 0) T.linear() = Eigen::AngleAxisd(axis_angle.norm(), axis_angle.normalized()).toRotationMatrix();
+  T.translation() = t;
+  return T;
+}
+
+cv::Point2f project(const CameraIntrinsics& cam, const Eigen::Vector3d& p) {
+  std::vector<cv::Point3d> in{{p.x(), p.y(), p.z()}};
+  std::vector<cv::Point2d> out;
+  cv::projectPoints(in, cv::Vec3d::zeros(), cv::Vec3d::zeros(), cam.K(), cam.dist, out);
+  return cv::Point2f(static_cast<float>(out[0].x), static_cast<float>(out[0].y));
+}
+
+/// Random 3D points in front of the camera, inside the central field of view.
+std::vector<Eigen::Vector3d> randomScene(int n, std::mt19937& rng) {
+  std::uniform_real_distribution<double> xy(-0.4, 0.4), depth(1.0, 4.0);
+  std::vector<Eigen::Vector3d> points;
+  for (int i = 0; i < n; ++i) {
+    const double z = depth(rng);
+    points.emplace_back(xy(rng) * z, xy(rng) * z, z);
+  }
+  return points;
+}
+
+void expectPoseNear(const Pose& actual, const Pose& expected, double tol) {
+  EXPECT_LT((actual.translation() - expected.translation()).norm(), tol);
+  EXPECT_LT(rotationAngle(actual.inverse() * expected), tol);
+}
+
+}  // namespace
+
+TEST(EstimatePosePnp, RecoversKnownMotionDespiteOutliers) {
+  std::mt19937 rng(1);
+  const auto points_ref = randomScene(300, rng);
+  const Pose T_cur_ref = makePose({0.02, -0.05, 0.03}, {0.05, -0.02, 0.10});
+
+  std::vector<cv::Point2f> pixels;
+  for (const auto& p : points_ref) pixels.push_back(project(kFr1, T_cur_ref * p));
+  // Replace 25% of observations with random pixels.
+  std::uniform_real_distribution<float> u(0.f, 640.f), v(0.f, 480.f);
+  for (std::size_t i = 0; i < pixels.size(); i += 4) pixels[i] = {u(rng), v(rng)};
+
+  const auto result = estimatePosePnp(points_ref, pixels, kFr1);
+  ASSERT_TRUE(result.has_value());
+  expectPoseNear(result->T_cur_ref, T_cur_ref, 1e-3);
+  EXPECT_GE(result->inliers.size(), 220u);
+}
+
+TEST(EstimatePosePnp, FailsWithTooFewCorrespondences) {
+  std::mt19937 rng(2);
+  const auto points = randomScene(10, rng);
+  std::vector<cv::Point2f> pixels;
+  for (const auto& p : points) pixels.push_back(project(kFr1, p));
+  EXPECT_FALSE(estimatePosePnp(points, pixels, kFr1).has_value());
+}
+
+// Renders synthetic "frames" (keypoints, descriptors, sparse depth) of a fixed
+// landmark set seen from known camera poses. Tracking them exercises matching,
+// back-projection, PnP, pose chaining and keyframe switching together.
+class SyntheticScene {
+ public:
+  SyntheticScene() {
+    std::mt19937 rng(3);
+    landmarks_ = randomScene(400, rng);
+    descriptors_.create(static_cast<int>(landmarks_.size()), 32, CV_8U);
+    cv::randu(descriptors_, 0, 256);
+  }
+
+  std::pair<RgbdFrame, Features> render(const Pose& T_world_cam, std::uint64_t id) const {
+    RgbdFrame frame;
+    frame.id = id;
+    frame.timestamp = static_cast<double>(id) / 30.0;
+    frame.depth = cv::Mat::zeros(480, 640, CV_32F);
+    Features features;
+    for (std::size_t l = 0; l < landmarks_.size(); ++l) {
+      const Eigen::Vector3d p_cam = T_world_cam.inverse() * landmarks_[l];
+      const cv::Point2f px = project(kFr1, p_cam);
+      if (p_cam.z() < 0.5 || px.x < 0 || px.y < 0 || px.x > 639 || px.y > 479) continue;
+      features.keypoints.emplace_back(px, 1.0f);
+      features.descriptors.push_back(descriptors_.row(static_cast<int>(l)));
+      frame.depth.at<float>(cvRound(px.y), cvRound(px.x)) = static_cast<float>(p_cam.z());
+    }
+    return {frame, features};
+  }
+
+ private:
+  std::vector<Eigen::Vector3d> landmarks_;
+  cv::Mat descriptors_;
+};
+
+const std::vector<Pose> kPath{
+    Pose::Identity(),
+    makePose({0.0, 0.03, 0.0}, {0.04, 0.0, 0.02}),     // 4.5 cm from frame 0: no new keyframe
+    makePose({0.01, 0.06, -0.01}, {0.09, -0.01, 0.05}),  // 10.3 cm from frame 0: keyframe
+    makePose({0.01, 0.08, -0.01}, {0.12, -0.01, 0.06}),  // 3.2 cm from frame 2: tracked against it
+};
+
+TEST(RgbdOdometry, ReproducesSyntheticCameraPathWithKeyframes) {
+  const SyntheticScene scene;
+  RgbdOdometry odometry(kFr1);
+  const std::vector<bool> expected_keyframe{true, false, true, false};
+  for (std::size_t k = 0; k < kPath.size(); ++k) {
+    const auto [frame, features] = scene.render(kPath[k], k);
+    const TrackResult result = odometry.track(frame, features);
+    EXPECT_EQ(result.status, k == 0 ? TrackStatus::Initialized : TrackStatus::Tracked) << "frame " << k;
+    EXPECT_EQ(result.is_keyframe, expected_keyframe[k]) << "frame " << k;
+    expectPoseNear(result.T_world_cam, kPath[k], 1e-3);
+  }
+}
+
+TEST(RgbdOdometry, FrameToFrameMakesEveryTrackedFrameAKeyframe) {
+  const SyntheticScene scene;
+  RgbdOdometry odometry(kFr1, OdometryParams::frameToFrame());
+  for (std::size_t k = 0; k < kPath.size(); ++k) {
+    const auto [frame, features] = scene.render(kPath[k], k);
+    const TrackResult result = odometry.track(frame, features);
+    EXPECT_TRUE(result.is_keyframe) << "frame " << k;
+    expectPoseNear(result.T_world_cam, kPath[k], 1e-3);
+  }
+}
+
+TEST(RgbdOdometry, ReportsLostWithLastPoseWhenNothingMatches) {
+  const SyntheticScene scene;
+  RgbdOdometry odometry(kFr1);
+  const auto [first, first_features] = scene.render(kPath[0], 0);
+  odometry.track(first, first_features);
+  const auto [second, second_features] = scene.render(kPath[1], 1);
+  odometry.track(second, second_features);
+
+  RgbdFrame empty = second;
+  const TrackResult result = odometry.track(empty, Features{});
+  EXPECT_EQ(result.status, TrackStatus::Lost);
+  EXPECT_FALSE(result.is_keyframe);
+  expectPoseNear(result.T_world_cam, kPath[1], 1e-3);
+}
