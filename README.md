@@ -15,6 +15,7 @@ on CPU or any DirectX 12 GPU (DirectML).
 |---|---|---|
 | ORB + Kinect depth, keyframes | 3.42 cm | 25 ms |
 | SuperPoint + Kinect depth, keyframes | 6.88 cm | 38 ms |
+| SuperPoint + Kinect depth, keyframes, `--depth-edge 0.02` | 3.11 cm | 35 ms |
 | SuperPoint + neural depth (RGB only) | 3.64 cm after Sim(3) scale alignment (11.1 cm without) | 77 ms |
 
 Depth Anything V2-S inference: 34 ms on the GPU vs 920 ms on the CPU (518×392).
@@ -65,7 +66,9 @@ build\msvc\apps\Release\neuroslam_bench.exe data\rgbd_dataset_freiburg1_xyz
 ```
 
 Options: `--features orb|superpoint`, `--depth sensor|neural`, `--device cpu|dml`,
-`--depth-height N` (multiple of 14), `--frame-to-frame`, `--models DIR`, `--map FILE.ply|.pcd`.
+`--depth-height N` (multiple of 14), `--depth-edge R` (skip keypoints whose 3×3 depth window
+spans more than R × depth; 0.02 helps SuperPoint with sensor depth), `--frame-to-frame`,
+`--models DIR`, `--map FILE.ply|.pcd`.
 The camera calibration is chosen from the folder name (`freiburg1/2/3`). Trajectories are written in
 TUM format, so TUM's official `evaluate_ate.py` can cross-check them.
 

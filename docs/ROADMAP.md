@@ -78,8 +78,50 @@ Point-to-plane ICP refinement is deferred to Phase 4 together with PCL.
 | SuperPoint | 68 | 370 | 6.88 cm | 6.25 cm (0.859) | **2.33 cm / 1.34°** | 13.3 + 11.6 ms |
 
 SuperPoint gives better *local* motion (RPE −23% / −18%) but drifts more
-globally, with a systematic trajectory scale of 0.86 that ORB does not show
-(open finding below). Float L2 matching roughly triples tracking time.
+globally, with a systematic trajectory scale of 0.86 that ORB does not show.
+Experiment 1b traces most of that to keypoints on depth edges. Float L2
+matching roughly triples tracking time.
+
+### Experiment 1b: Depth-edge rejection (`--depth-edge R`)
+A keyframe keypoint is skipped when its 3×3 depth window has a hole or spans
+more than R × its depth. This tests whether keypoints on occlusion edges pick
+up the background's depth.
+
+| Features + depth | R | Correspondences/frame | ATE SE(3) | ATE Sim(3) (scale) | RPE trans / rot (per s) |
+|---|---|---|---|---|---|
+| ORB + Kinect | off | 424 | 3.42 cm | 3.42 cm (0.998) | 3.04 cm / 1.63° |
+| ORB + Kinect | 0.01 | 349 | 3.08 cm | 3.08 cm (0.999) | 2.54 cm / 1.40° |
+| ORB + Kinect | 0.02 | 386 | 3.93 cm | 3.90 cm (0.976) | 2.30 cm / 1.35° |
+| ORB + Kinect | 0.05 | 392 | 3.68 cm | 3.68 cm (1.005) | 2.86 cm / 1.52° |
+| SuperPoint + Kinect | off | 526 | 6.88 cm | 6.25 cm (0.859) | 2.33 cm / 1.34° |
+| SuperPoint + Kinect | 0.01 | 446 | 4.72 cm | 4.54 cm (0.933) | 2.01 cm / 1.17° |
+| **SuperPoint + Kinect** | **0.02** | 478 | **3.11 cm** | **3.07 cm (0.973)** | 2.24 cm / 1.32° |
+| SuperPoint + Kinect | 0.05 | 491 | 4.73 cm | 4.66 cm (0.957) | 2.06 cm / 1.23° |
+| SuperPoint + Kinect | 0.10 | 505 | 6.07 cm | 5.51 cm (0.875) | 2.27 cm / 1.33° |
+| SuperPoint + network 518×392 | off | 653 | 11.11 cm | 3.64 cm (0.635) | 14.50 cm / 1.41° |
+| SuperPoint + network 518×392 | 0.02 | 541 | 13.83 cm | 4.75 cm (0.581) | 15.22 cm / 1.83° |
+
+- **Depth-edge keypoints cause most of the SuperPoint bias.** With R ≤ 0.05
+  the Sim(3) scale moves from 0.86 to 0.93–0.97 and ATE falls by 31–55%. At
+  R = 0.02, SuperPoint reaches 3.11 cm, below ORB's 3.42 cm, after dropping 9%
+  of correspondences. Frame time p50 is 35 ms (38 ms without the filter).
+- The direction of the bias fits this cause. Background depth is larger than
+  the true depth, which inflates the PnP translation: unfiltered, the
+  estimated trajectory was 16% too long (scale 0.86 maps it onto ground truth).
+- **ORB shows no trend.** Its ATE ranges from 3.08 to 3.93 cm and its scale
+  from 0.976 to 1.005, in no order by R. The pipeline is deterministic (a
+  repeat run reproduces 3.11 cm exactly), so this spread comes from which
+  frames become keyframes. On fr1/xyz, single-run differences below ~0.8 cm
+  are not meaningful. That includes the choice of 0.02 over 0.01 or 0.05.
+- Both extractors lose a similar share of correspondences to the filter (8%
+  for ORB, 7% for SuperPoint at R = 0.05), so SuperPoint does not detect more
+  edge keypoints. It is not established why ORB's edge keypoints do no harm.
+- **Network depth gets worse with the filter** (Sim(3) 3.64 → 4.75 cm). Its
+  dominant error is the global scale (Experiment 2), which the filter cannot
+  fix. The upsampled network depth is also likely smooth across object
+  boundaries, so the test mostly removes points on slanted surfaces instead.
+- The filter stays **off by default** so the earlier tables reproduce. Use
+  `--depth-edge 0.02` with SuperPoint and sensor depth.
 
 ### Experiment 2: Neural depth (Depth Anything V2-S metric indoor vs Kinect)
 | Input | AbsRel raw | δ<1.25 raw | AbsRel median-scaled | δ<1.25 scaled | Median scale | Depth latency (GPU) |
@@ -121,12 +163,14 @@ Pre- and post-processing stay under 2 ms (GPU path) / 16 ms (CPU path).
 ### Scope notes and open findings
 - **Not done from the original Phase 3 list:** MiDaS (second depth model),
   LightGlue matching, FP16/INT8 variants. SuperPoint uses ratio-test L2 matching.
-- **Open: SuperPoint scale bias with sensor depth (Sim(3) scale 0.86).**
-  Hypotheses to test: (a) the export returns integer-pixel keypoints with no
-  sub-pixel refinement; (b) SuperPoint fires on depth discontinuities, where
-  the nearest-pixel depth lookup picks the background; (c) the ratio test
-  admits more near-duplicate matches than LightGlue would. A depth-edge
-  rejection test (3×3 depth consistency) is the cheapest check.
+- **Mostly explained: SuperPoint scale bias with sensor depth (Sim(3) scale
+  0.86).** Experiment 1b traces most of it to keypoints on depth
+  discontinuities, where the nearest-pixel depth lookup picks the background.
+  A residual scale of 0.93–0.97 remains. Two untested causes could account for
+  it: the export returns integer-pixel keypoints with no sub-pixel refinement,
+  and the ratio test may admit more near-duplicate matches than LightGlue
+  would. Confirm on more sequences (fr1/desk, fr2/xyz) before turning the
+  filter on by default.
 - **Open: metric depth scale.** See Experiment 2.
 
 ---

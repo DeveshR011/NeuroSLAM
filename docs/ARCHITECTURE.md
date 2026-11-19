@@ -154,5 +154,5 @@ against the last good keyframe instead of compounding a bad estimate.
 - Odometry only: no loop closure, local bundle adjustment or relocalization yet (Phase 4). A long tracking failure is unrecoverable.
 - Camera intrinsics are chosen from the sequence name (`freiburg1/2/3`); other sources need a calibration file (Phase 5).
 - Depth Anything V2 metric-indoor overestimates TUM depth by ~1.5× (median scale 0.667 at 518×392), so RGB-only trajectories are too large by a similar factor.
-- SuperPoint + sensor depth shows a systematic trajectory scale of 0.86 (Sim(3)) that ORB does not; see ROADMAP Phase 3 open findings.
+- SuperPoint + sensor depth shows a systematic trajectory scale of 0.86 (Sim(3)) that ORB does not. Most of it comes from keypoints on depth edges. `OdometryParams::depth_edge_threshold` (`--depth-edge`, off by default) removes them: at 0.02 the scale is 0.97 and ATE 3.11 cm. It is validated on fr1/xyz only; see ROADMAP Experiment 1b.
 - ONNX Runtime packaging is Windows x64 only (DirectML).

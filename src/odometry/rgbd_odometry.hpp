@@ -15,6 +15,11 @@ struct OdometryParams {
   double min_depth_m = 0.1;  // Kinect depth outside this range is unreliable
   double max_depth_m = 6.0;
 
+  // Skip keyframe keypoints on depth edges: if the 3x3 depth window around a
+  // keypoint has a hole or spans more than this fraction of its depth, the
+  // nearest-pixel lookup may have hit the background. 0 disables the check.
+  double depth_edge_threshold = 0.0;
+
   // A tracked frame becomes the new keyframe (tracking reference) once it has
   // moved this far from the current keyframe, or when it tracked with few
   // inliers. All zeros = every frame is a keyframe (frame-to-frame odometry).

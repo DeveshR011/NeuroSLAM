@@ -8,6 +8,7 @@
 //     --device NAME      cpu | dml, for the neural models       (default dml)
 //     --models DIR       ONNX model directory                   (default models)
 //     --depth-height N   depth network input height, multiple of 14 (default 392)
+//     --depth-edge R     skip keypoints whose 3x3 depth spans > R of their depth (default 0 = off)
 //     --frame-to-frame   track against the previous frame instead of keyframes
 //
 // With --depth neural the network's depth replaces the Kinect depth everywhere
@@ -52,6 +53,7 @@ struct Options {
   std::string depth = "sensor";
   Device device = Device::DirectML;
   int depth_height = 392;
+  double depth_edge = 0.0;
   bool frame_to_frame = false;
 };
 
@@ -72,6 +74,7 @@ Options parseArgs(int argc, char** argv) {
     else if (arg == "--device") o.device = parseDevice(value());
     else if (arg == "--models") o.models = value();
     else if (arg == "--depth-height") o.depth_height = std::stoi(value());
+    else if (arg == "--depth-edge") o.depth_edge = std::stod(value());
     else if (arg == "--frame-to-frame") o.frame_to_frame = true;
     else throw std::invalid_argument("unknown option " + arg);
   }
@@ -118,8 +121,9 @@ void writeMap(const fs::path& path, const PointCloud& cloud) {
 int run(const Options& opt) {
   const TumSequence sequence = openTumSequence(opt.sequence);
   std::printf("Sequence  %s  (%zu rgb-d frames)\n", opt.sequence.filename().string().c_str(), sequence.frames.size());
-  std::printf("Config    features=%s depth=%s device=%s tracking=%s\n", opt.features.c_str(), opt.depth.c_str(),
-              deviceName(opt.device), opt.frame_to_frame ? "frame-to-frame" : "keyframe");
+  std::printf("Config    features=%s depth=%s device=%s tracking=%s depth-edge=%.3f\n", opt.features.c_str(),
+              opt.depth.c_str(), deviceName(opt.device), opt.frame_to_frame ? "frame-to-frame" : "keyframe",
+              opt.depth_edge);
 
   const cv::Size image_size = loadFrame(sequence, 0).color.size();
 
@@ -143,7 +147,9 @@ int run(const Options& opt) {
                 depth_net->describe().c_str());
   }
 
-  RgbdOdometry odometry(sequence.camera, opt.frame_to_frame ? OdometryParams::frameToFrame() : OdometryParams{});
+  OdometryParams odometry_params = opt.frame_to_frame ? OdometryParams::frameToFrame() : OdometryParams{};
+  odometry_params.depth_edge_threshold = opt.depth_edge;
+  RgbdOdometry odometry(sequence.camera, odometry_params);
 
   LatencyStats load_ms, depth_ms, extract_ms, track_ms, map_ms, total_ms;
   TimingStats depth_split, feature_split;
@@ -262,7 +268,7 @@ int main(int argc, char** argv) {
   } catch (const std::invalid_argument& e) {
     std::cerr << "error: " << e.what() << "\nusage: neuroslam_vo <tum_sequence_dir> [--out FILE] [--map FILE]"
               << " [--features orb|superpoint] [--depth sensor|neural] [--device cpu|dml] [--models DIR]"
-              << " [--frame-to-frame]\n";
+              << " [--depth-height N] [--depth-edge R] [--frame-to-frame]\n";
     return 2;
   } catch (const std::exception& e) {
     std::cerr << "error: " << e.what() << '\n';

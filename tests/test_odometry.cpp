@@ -135,6 +135,37 @@ TEST(RgbdOdometry, FrameToFrameMakesEveryTrackedFrameAKeyframe) {
   }
 }
 
+TEST(RgbdOdometry, DepthEdgeThresholdSkipsKeypointsOnOcclusionBoundaries) {
+  // Background plane at 2 m with a 1 m foreground square; one depth hole.
+  RgbdFrame frame;
+  frame.depth = cv::Mat(480, 640, CV_32F, cv::Scalar(2.0f));
+  frame.depth(cv::Rect(280, 200, 80, 80)).setTo(1.0f);
+  frame.depth.at<float>(400, 101) = 0.0f;
+
+  Features features;
+  for (float y : {60.f, 100.f, 140.f})
+    for (float x = 50.f; x <= 590.f; x += 40.f) features.keypoints.emplace_back(cv::Point2f(x, y), 1.0f);  // 42 smooth
+  for (const cv::Point2f& p : {cv::Point2f(320, 240), cv::Point2f(300, 220), cv::Point2f(340, 260)})
+    features.keypoints.emplace_back(p, 1.0f);  // 3 inside the square
+  for (float y = 210.f; y <= 270.f; y += 10.f) {
+    features.keypoints.emplace_back(cv::Point2f(280.f, y), 1.0f);  // 14 on the square's left/right edges
+    features.keypoints.emplace_back(cv::Point2f(359.f, y), 1.0f);
+  }
+  features.keypoints.emplace_back(cv::Point2f(100.f, 400.f), 1.0f);  // next to the hole
+  features.descriptors.create(static_cast<int>(features.keypoints.size()), 32, CV_8U);
+  cv::randu(features.descriptors, 0, 256);
+
+  auto correspondences = [&](double threshold) {
+    OdometryParams params;
+    params.depth_edge_threshold = threshold;
+    RgbdOdometry odometry(kFr1, params);
+    odometry.track(frame, features);
+    return odometry.track(frame, features).correspondences;  // identical frame: every keypoint matches
+  };
+  EXPECT_EQ(correspondences(0.0), 60);
+  EXPECT_EQ(correspondences(0.05), 45);
+}
+
 TEST(RgbdOdometry, ReportsLostWithLastPoseWhenNothingMatches) {
   const SyntheticScene scene;
   RgbdOdometry odometry(kFr1);

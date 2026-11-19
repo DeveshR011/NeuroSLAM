@@ -1,5 +1,7 @@
 #include "odometry/rgbd_odometry.hpp"
 
+#include <algorithm>
+#include <limits>
 #include <numbers>
 
 namespace neuroslam {
@@ -11,6 +13,24 @@ double depthAt(const cv::Mat& depth, const cv::Point2f& pt) {
   const int v = cvRound(pt.y);
   if (u < 0 || v < 0 || u >= depth.cols || v >= depth.rows) return 0.0;
   return depth.at<float>(v, u);
+}
+
+/// True if the 3x3 depth window around `pt` is hole-free and spans at most
+/// `max_relative_range * z`, i.e. the keypoint is not on an occluding edge.
+bool isDepthSmooth(const cv::Mat& depth, const cv::Point2f& pt, double z, double max_relative_range) {
+  const int u = cvRound(pt.x);
+  const int v = cvRound(pt.y);
+  if (u < 1 || v < 1 || u >= depth.cols - 1 || v >= depth.rows - 1) return false;
+  float lo = std::numeric_limits<float>::max(), hi = 0.f;
+  for (int dv = -1; dv <= 1; ++dv) {
+    for (int du = -1; du <= 1; ++du) {
+      const float d = depth.at<float>(v + dv, u + du);
+      if (!(d > 0.f)) return false;
+      lo = std::min(lo, d);
+      hi = std::max(hi, d);
+    }
+  }
+  return hi - lo <= max_relative_range * z;
 }
 
 }  // namespace
@@ -42,6 +62,10 @@ TrackResult RgbdOdometry::track(const RgbdFrame& frame, const Features& features
     const cv::Point2f& kf_px = keyframe_->features.keypoints[m.queryIdx].pt;
     const double z = depthAt(keyframe_->depth, kf_px);
     if (z < params_.min_depth_m || z > params_.max_depth_m) continue;
+    if (params_.depth_edge_threshold > 0.0 &&
+        !isDepthSmooth(keyframe_->depth, kf_px, z, params_.depth_edge_threshold)) {
+      continue;
+    }
     kf_pixels.push_back(kf_px);
     kf_depths.push_back(z);
     cur_pixels.push_back(features.keypoints[m.trainIdx].pt);
