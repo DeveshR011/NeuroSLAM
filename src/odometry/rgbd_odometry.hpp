@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <optional>
 
 #include "core/camera.hpp"
@@ -49,6 +50,13 @@ struct TrackResult {
   bool is_keyframe = false;
   int correspondences = 0;  // descriptor matches with valid keyframe depth
   int inliers = 0;
+
+  // The keyframe this frame was tracked against (its frame id) and the pose
+  // relative to it, so T_world_cam = T_world_ref * T_ref_cam. A backend that
+  // corrects keyframe poses re-anchors frames with these. For the first frame
+  // the reference is the frame itself.
+  std::uint64_t reference_id = 0;
+  Pose T_ref_cam = Pose::Identity();
 };
 
 /// Keyframe-based RGB-D visual odometry. Keypoints of the current keyframe are
@@ -64,6 +72,7 @@ class RgbdOdometry {
 
  private:
   struct Keyframe {
+    std::uint64_t id;
     Features features;
     cv::Mat depth;
     Pose T_world_cam;

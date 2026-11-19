@@ -1,0 +1,18 @@
+%YAML:1.0
+# APPROXIMATE intrinsics for a generic laptop webcam at 640x480 (~67 deg
+# horizontal field of view, no distortion). Good enough to exercise the live
+# runtime; for accurate tracking, calibrate the camera with a checkerboard
+# (e.g. OpenCV's calibration sample) and use the file it writes, which has
+# this same format.
+image_width: 640
+image_height: 480
+camera_matrix: !!opencv-matrix
+   rows: 3
+   cols: 3
+   dt: d
+   data: [ 480., 0., 320., 0., 480., 240., 0., 0., 1. ]
+distortion_coefficients: !!opencv-matrix
+   rows: 1
+   cols: 5
+   dt: d
+   data: [ 0., 0., 0., 0., 0. ]

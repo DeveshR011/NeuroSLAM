@@ -7,14 +7,6 @@
 namespace neuroslam {
 namespace {
 
-/// Depth at the nearest pixel, or 0 if outside the image.
-double depthAt(const cv::Mat& depth, const cv::Point2f& pt) {
-  const int u = cvRound(pt.x);
-  const int v = cvRound(pt.y);
-  if (u < 0 || v < 0 || u >= depth.cols || v >= depth.rows) return 0.0;
-  return depth.at<float>(v, u);
-}
-
 /// True if the 3x3 depth window around `pt` is hole-free and spans at most
 /// `max_relative_range * z`, i.e. the keypoint is not on an occluding edge.
 bool isDepthSmooth(const cv::Mat& depth, const cv::Point2f& pt, double z, double max_relative_range) {
@@ -47,12 +39,14 @@ bool RgbdOdometry::needsNewKeyframe(const Pose& T_kf_cur, int inliers) const {
 TrackResult RgbdOdometry::track(const RgbdFrame& frame, const Features& features) {
   TrackResult result;
   if (!keyframe_) {
-    keyframe_ = Keyframe{features, frame.depth, Pose::Identity()};
+    keyframe_ = Keyframe{frame.id, features, frame.depth, Pose::Identity()};
     last_pose_ = Pose::Identity();
     result.status = TrackStatus::Initialized;
     result.is_keyframe = true;
+    result.reference_id = frame.id;
     return result;
   }
+  result.reference_id = keyframe_->id;
 
   const auto matches = matchDescriptors(keyframe_->features.descriptors, features.descriptors, params_.match_ratio);
 
@@ -76,17 +70,19 @@ TrackResult RgbdOdometry::track(const RgbdFrame& frame, const Features& features
   if (!pnp) {
     result.status = TrackStatus::Lost;
     result.T_world_cam = last_pose_;
+    result.T_ref_cam = keyframe_->T_world_cam.inverse() * last_pose_;
     return result;
   }
 
   const Pose T_kf_cur = pnp->T_cur_ref.inverse();
   result.T_world_cam = keyframe_->T_world_cam * T_kf_cur;  // T_world_cur = T_world_kf * T_kf_cur
+  result.T_ref_cam = T_kf_cur;
   result.inliers = static_cast<int>(pnp->inliers.size());
   result.status = TrackStatus::Tracked;
   last_pose_ = result.T_world_cam;
 
   if (needsNewKeyframe(T_kf_cur, result.inliers)) {
-    keyframe_ = Keyframe{features, frame.depth, result.T_world_cam};
+    keyframe_ = Keyframe{frame.id, features, frame.depth, result.T_world_cam};
     result.is_keyframe = true;
   }
   return result;

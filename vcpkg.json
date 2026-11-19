@@ -7,7 +7,11 @@
     {
       "name": "opencv4",
       "default-features": false,
-      "features": ["calib3d", "intrinsics", "png", "thread"]
+      "features": ["calib3d", "intrinsics", "msmf", "png", "thread"]
+    },
+    {
+      "name": "ceres",
+      "features": ["eigensparse"]
     },
     "eigen3",
     "gtest",

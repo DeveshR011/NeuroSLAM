@@ -13,20 +13,20 @@ interface is introduced only when runtime polymorphism is actually needed
 
 ```mermaid
 graph LR
-    subgraph Built[Built - Phases 1-3]
+    subgraph Built[Built - Phases 1-5]
         core[core<br/>camera, pose, frame,<br/>timestamps, latency]
-        io[io<br/>TUM reader,<br/>trajectory files]
+        io[io<br/>TUM reader, calibration files,<br/>trajectory files]
         inference[inference<br/>ONNX Runtime CPU / DirectML]
         features[features<br/>ORB, SuperPoint,<br/>descriptor matching]
         depth[depth<br/>Depth Anything V2]
         odometry[odometry<br/>PnP-RANSAC,<br/>keyframe RGB-D VO]
         mapping[mapping<br/>point clouds, voxel grid,<br/>outlier removal, PLY/PCD]
         eval[eval<br/>ATE, RPE, depth metrics]
-        apps[apps<br/>neuroslam_vo, neuroslam_bench]
+        backend[backend<br/>BoW loop closure, local BA,<br/>pose graph - Ceres]
+        runtime[runtime<br/>threads, bounded queues,<br/>replay + webcam sources]
+        apps[apps<br/>neuroslam_vo, neuroslam_run,<br/>neuroslam_vocab, neuroslam_bench]
     end
-    subgraph Later[Planned - Phases 4-6]
-        backend[backend<br/>pose graph, loop closure]
-        runtime[runtime<br/>threads, queues, live camera]
+    subgraph Later[Planned - Phase 6]
         gui[gui<br/>Qt6 Perception Studio]
     end
     io --> core
@@ -36,9 +36,9 @@ graph LR
     odometry --> features
     mapping --> core
     eval --> core
-    apps --> io & odometry & depth & mapping & eval
-    backend -.-> odometry
-    runtime -.-> odometry & mapping & backend
+    backend --> odometry
+    runtime --> io & odometry
+    apps --> runtime & backend & depth & mapping & eval
     gui -.-> runtime
 ```
 
@@ -51,7 +51,7 @@ algorithm testable with in-memory data.
 
 | Spec layer | Module(s) | Phase |
 |---|---|---|
-| 1. Sensor input | `io` (datasets), `runtime` (live camera) | 1, 5 |
+| 1. Sensor input | `io` (datasets, calibration files), `runtime` (paced replay, webcam) | 1, 5 |
 | 2. Image processing | `io` (decode, depth scaling); undistortion is done on keypoints, not images | 1 |
 | 3A. Classical vision | `features` (ORB + Hamming matching) | 1 |
 | 3B. Neural vision | `inference`, `depth`, `features` (SuperPoint) | 3 |
@@ -86,6 +86,31 @@ TUM sequence dir
 
 On a tracking failure the keyframe is kept, so the next frame is matched
 against the last good keyframe instead of compounding a bad estimate.
+
+With `--slam`, every keyframe also goes to `backend::SlamBackend::addKeyframe`:
+
+```
+keyframe (features, depth, reference keyframe id, T_ref_kf)
+  1. place it: T_world_kf = T_world_ref (corrected) · T_ref_kf; add odometry edge ref → kf
+  2. local BA: match against the other 7 window keyframes (PnP-verified), chain into tracks,
+     Ceres BA (reprojection + disparity, Huber), oldest fixed; refined steps replace odometry edges
+  3. loop closure: BoW query (≥ 10 s older, score ≥ 0.3 × previous keyframe's) → best 3
+     → PnP-RANSAC with the candidate's depth (≥ 50 inliers) → robust loop edge → pose graph
+end of run: each frame = corrected pose of its reference keyframe · T_ref_cam (ADR-013)
+```
+
+## 2b. Concurrent runtime (`neuroslam_run`)
+
+```
+source ──► [capture queue: 2, drop oldest] ──► perception ──► [2, blocking] ──► tracking ──► [64, blocking] ──► keyframe
+(replay at 30 FPS     ▲ the only place a frame        (network depth,               (odometry)        never drops   (backend + map,
+ or webcam)           │ is dropped; counted            features; GPU)                                              own thread)
+```
+
+Each stage is one thread and runs a caller-supplied function (ADR-014). If
+tracking falls behind, perception blocks, the capture queue fills, and the
+oldest captured frame is dropped. The source is never slowed down. End-to-end latency is
+measured from capture returning a frame to its pose being available.
 
 ## 3. Conventions (binding for all modules)
 
@@ -127,6 +152,7 @@ against the last good keyframe instead of compounding a bad estimate.
 ### ADR-005: Sequential pipeline first, concurrency after profiling
 - **Decision.** Phases 1–3 run one loop on one thread and record per-stage latency (p50/p95, with preprocess / inference / postprocess split for models). The threaded pipeline is Phase 5.
 - **Why.** Dataset playback has no real-time deadline. The measurements now show where threading would pay off: neural depth (~41 ms) dominates the RGB-only frame.
+- **Outcome (Phase 5).** `neuroslam_vo` stays sequential and is the reference for accuracy. `neuroslam_run` is the threaded runtime. With no frame dropped, it reproduces the sequential trajectory exactly.
 
 ### ADR-006: Evaluation lives in-tree and follows the TUM protocol
 - **Decision.** `eval` implements ATE (Horn/Umeyama alignment), RPE (drift per second, Δ = 1 s) with one-to-one timestamp association ≤ 20 ms, and dense depth metrics (AbsRel, RMSE, δ<1.25). These correspond to TUM's `evaluate_ate.py` and `evaluate_rpe.py --fixed_delta --delta 1 --delta_unit s`.
@@ -134,7 +160,7 @@ against the last good keyframe instead of compounding a bad estimate.
 
 ### ADR-007: Polymorphism by selection, not class hierarchies
 - **Decision.** There is still no virtual interface. `RgbdOdometry::track` takes a `Features` struct; the app picks ORB or SuperPoint and wraps the choice in a `std::function`. Neural depth is a data replacement (ADR-004), so the planned `DepthSource` interface turned out to be unnecessary.
-- **Why.** Both swaps the spec asks for are satisfied by "caller provides the data". An interface can still be added in Phase 5 if the threaded runtime needs to own extractors.
+- **Why.** Both swaps the spec asks for are satisfied by "caller provides the data". In Phase 5 the runtime did not need to own extractors either: its stages and frame sources are `std::function`s (ADR-014).
 
 ### ADR-008: In-house point-cloud processing on nanoflann instead of PCL
 - **Context.** PCL from vcpkg pulls about 16 Boost libraries plus flann and qhull (45–90 min build) for the three operations Phase 2 needs.
@@ -150,9 +176,38 @@ against the last good keyframe instead of compounding a bad estimate.
 - **Decision.** Depth metrics are reported raw (metric claim) and median-scaled (structure). ATE is reported with rigid SE(3) alignment (TUM default) and Sim(3) alignment, with the recovered scale.
 - **Why.** The "metric" indoor model reads TUM ~1.5× too far. Raw numbers expose that; scale-aligned numbers show the trajectory and depth structure are still useful. Reporting only one would mislead in either direction.
 
+### ADR-011: Ceres Solver for the backend
+- **Context.** The spec names g2o or Ceres. The backend needs SE(3) pose-graph optimization and bundle adjustment, with the full OpenCV distortion model in the projection.
+- **Decision.** Ceres 2.2 from vcpkg with the `eigensparse` feature (Apache-2.0; pulls in glog, gflags and METIS, a one-time 7 min build). Cost functions use automatic differentiation; quaternions live on `EigenQuaternionManifold`. The pose graph uses sparse Cholesky (Eigen); local BA uses dense Schur.
+- **Why.** Automatic derivatives make the distortion-aware reprojection error a dozen lines with no hand-written Jacobians. Ceres is maintained, and vcpkg builds it with MSVC without patches. Ceres stays a private dependency of `backend`; nothing else sees its headers.
+
+### ADR-012: In-house vocabulary tree for loop detection
+- **Context.** DBoW2/DBoW3 ship ORB-only descriptor classes, and the common ORB vocabulary file comes with ORB-SLAM2 (GPLv3). SuperPoint needs a float vocabulary.
+- **Decision.**
+  - `backend/bow` implements hierarchical k-means (`cv::kmeans`), TF-IDF weights, L1 scoring and an inverted file (about 250 lines).
+  - Binary descriptors are unpacked to 0/1 floats, so one code path clusters ORB (squared L2 distance = Hamming) and SuperPoint.
+  - `neuroslam_vocab` trains the vocabulary in about 5 s, on a sequence other than the evaluated ones (fr1/xyz for fr3).
+- **Why.** No licence entanglement, one design for both descriptor types, and training is fast enough to regenerate. Geometric verification does the real filtering: on fr3 there were 0 false loops among 31 accepted.
+
+### ADR-013: The backend never corrects the tracker
+- **Decision.**
+  - The tracker keeps its own keyframe poses.
+  - The backend keeps corrected copies and places each new keyframe by chaining the tracker's relative pose onto the corrected reference keyframe.
+  - Every frame records `reference_id` and `T_ref_cam`, and its final pose is the corrected reference pose times `T_ref_cam`.
+- **Why.** There is no feedback path, so there are no locks between tracking and backend, and no pose jumps inside the tracker. The backend can run inline or on its own thread with the same results. The cost is that the live pose is the odometry pose until the run ends. A GUI (Phase 6) can apply the latest corrections when it draws.
+
+### ADR-014: Runtime of plain threads, bounded queues and function stages
+- **Decision.**
+  - Four threads (capture, perception, tracking, keyframe) are joined by `BoundedQueue`s.
+  - The capture queue drops the oldest frame. All other queues block, so overload turns into counted drops at the one place where dropping is harmless.
+  - Stages and sources are `std::function`s, so the runtime depends on no algorithm choice and is unit-tested with fake stages.
+  - On Windows, `neuroslam_run` requests 1 ms timer resolution for the replay pacing.
+- **Why.** Per-stage profiling (ADR-005) showed one heavy stage (GPU perception) and one occasional heavy stage (the backend, ~0.1 s per keyframe). A linear pipeline with one thread each handles both, with no thread pool or task graph.
+
 ## 5. Known limitations
-- Odometry only: no loop closure, local bundle adjustment or relocalization yet (Phase 4). A long tracking failure is unrecoverable.
-- Camera intrinsics are chosen from the sequence name (`freiburg1/2/3`); other sources need a calibration file (Phase 5).
-- Depth Anything V2 metric-indoor overestimates TUM depth by ~1.5× (median scale 0.667 at 518×392), so RGB-only trajectories are too large by a similar factor.
+- No relocalization and no keyframe culling. A long tracking failure is unrecoverable, and memory grows with keyframes: about 0.1 MB each for ORB and 1.2 MB each for SuperPoint.
+- Camera intrinsics come from the TUM sequence name (`freiburg1/2/3`) or from an OpenCV calibration file (`--calib`). The bundled webcam file is an uncalibrated guess.
+- Live input is colour only (webcam + network depth). RGB-D cameras need their vendor SDK.
+- Depth Anything V2 metric-indoor overestimates TUM depth (median scale 0.667 on fr1/xyz, 0.788 on fr3 at 518×392), so RGB-only trajectories are too large by a similar factor. The backend cannot remove a global scale error (ROADMAP Phase 4).
 - SuperPoint + sensor depth shows a systematic trajectory scale of 0.86 (Sim(3)) that ORB does not. Most of it comes from keypoints on depth edges. `OdometryParams::depth_edge_threshold` (`--depth-edge`, off by default) removes them: at 0.02 the scale is 0.97 and ATE 3.11 cm. It is validated on fr1/xyz only; see ROADMAP Experiment 1b.
 - ONNX Runtime packaging is Windows x64 only (DirectML).

@@ -1,0 +1,128 @@
+#include <chrono>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <thread>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "io/calibration.hpp"
+#include "runtime/bounded_queue.hpp"
+#include "runtime/pipeline.hpp"
+
+using namespace neuroslam;
+using namespace std::chrono_literals;
+
+TEST(BoundedQueue, DropOldestKeepsTheNewestItems) {
+  BoundedQueue<int> q(2, OverflowPolicy::DropOldest);
+  for (int i = 0; i < 5; ++i) EXPECT_TRUE(q.push(i));
+  EXPECT_EQ(q.dropped(), 3u);
+  EXPECT_EQ(q.maxDepth(), 2u);
+  q.close();
+  EXPECT_EQ(q.pop(), 3);
+  EXPECT_EQ(q.pop(), 4);
+  EXPECT_EQ(q.pop(), std::nullopt);
+  EXPECT_FALSE(q.push(5));
+}
+
+TEST(BoundedQueue, BlockingQueueHandsOverEverythingInOrder) {
+  BoundedQueue<int> q(2, OverflowPolicy::Block);
+  std::jthread producer([&] {
+    for (int i = 0; i < 200; ++i) q.push(i);
+    q.close();
+  });
+  int expected = 0;
+  while (auto item = q.pop()) {
+    EXPECT_EQ(*item, expected++);
+    if (expected % 50 == 0) std::this_thread::sleep_for(1ms);  // let the producer hit the limit
+  }
+  EXPECT_EQ(expected, 200);
+  EXPECT_EQ(q.dropped(), 0u);
+  EXPECT_LE(q.maxDepth(), 2u);
+}
+
+namespace {
+
+/// Stages around a counter source: every 5th frame is a keyframe.
+PipelineStages fakeStages(int frames, std::chrono::microseconds capture_period, std::chrono::microseconds track_time,
+                          std::vector<std::uint64_t>* keyframes) {
+  PipelineStages stages;
+  auto next = std::make_shared<int>(0);
+  stages.capture = [=]() -> std::optional<RgbdFrame> {
+    if (*next == frames) return std::nullopt;
+    std::this_thread::sleep_for(capture_period);
+    RgbdFrame f;
+    f.id = static_cast<std::uint64_t>((*next)++);
+    return f;
+  };
+  stages.perceive = [](RgbdFrame&) { return Features{}; };
+  stages.track = [=](const RgbdFrame& f, const Features&) {
+    std::this_thread::sleep_for(track_time);
+    TrackResult r;
+    r.status = TrackStatus::Tracked;
+    r.is_keyframe = f.id % 5 == 0;
+    return r;
+  };
+  stages.keyframe = [=](const RgbdFrame& f, const Features&, const TrackResult&) { keyframes->push_back(f.id); };
+  return stages;
+}
+
+}  // namespace
+
+TEST(Pipeline, FastStagesTrackEveryFrameInOrder) {
+  std::vector<std::uint64_t> keyframes;
+  // A paced source (sleeps are >= 1 ms, up to 15.6 ms on Windows) and instant stages.
+  const PipelineReport report = runPipeline(fakeStages(40, 1000us, 0us, &keyframes));
+  ASSERT_EQ(report.frames.size(), 40u);
+  for (std::size_t i = 0; i < report.frames.size(); ++i) EXPECT_EQ(report.frames[i].id, i);
+  EXPECT_EQ(report.capture_queue.dropped, 0u);
+  ASSERT_EQ(keyframes.size(), 8u);
+  for (std::size_t i = 0; i < keyframes.size(); ++i) EXPECT_EQ(keyframes[i], 5 * i);
+  EXPECT_EQ(report.end_to_end_ms.count(), 40u);
+}
+
+TEST(Pipeline, SlowTrackingDropsOldestCapturedFramesAndStaysBounded) {
+  std::vector<std::uint64_t> keyframes;
+  PipelineConfig config;
+  config.capture_capacity = 2;
+  // Unpaced source, tracking >= 1 ms per frame: capture must outrun tracking.
+  const PipelineReport report = runPipeline(fakeStages(200, 0us, 1000us, &keyframes), config);
+
+  EXPECT_EQ(report.captured, 200u);
+  EXPECT_GT(report.capture_queue.dropped, 50u);
+  EXPECT_EQ(report.frames.size() + report.capture_queue.dropped, report.captured);
+  EXPECT_LE(report.capture_queue.max_depth, 2u);
+  EXPECT_LE(report.perception_queue.max_depth, 2u);
+  for (std::size_t i = 1; i < report.frames.size(); ++i) EXPECT_LT(report.frames[i - 1].id, report.frames[i].id);
+}
+
+TEST(Pipeline, StageExceptionStopsThePipelineAndPropagates) {
+  std::vector<std::uint64_t> keyframes;
+  PipelineStages stages = fakeStages(1000, 100us, 0us, &keyframes);
+  stages.track = [](const RgbdFrame& f, const Features&) -> TrackResult {
+    if (f.id == 10) throw std::runtime_error("tracking failed");
+    return {};
+  };
+  EXPECT_THROW(runPipeline(stages), std::runtime_error);
+}
+
+TEST(Calibration, ReadsOpenCvCalibrationFiles) {
+  const auto path = std::filesystem::temp_directory_path() / "neuroslam_test_calib.yaml";
+  {
+    cv::FileStorage fs(path.string(), cv::FileStorage::WRITE);
+    fs << "image_width" << 640 << "image_height" << 480;
+    fs << "camera_matrix" << cv::Mat(cv::Matx33d(500, 0, 320, 0, 510, 240, 0, 0, 1));
+    fs << "distortion_coefficients" << cv::Mat(cv::Matx<double, 1, 5>(0.1, -0.2, 0.001, 0.002, 0.05));
+  }
+  const CameraCalibration calib = loadCameraCalibration(path);
+  std::filesystem::remove(path);
+  EXPECT_EQ(calib.image_size, cv::Size(640, 480));
+  EXPECT_DOUBLE_EQ(calib.intrinsics.fx, 500);
+  EXPECT_DOUBLE_EQ(calib.intrinsics.fy, 510);
+  EXPECT_DOUBLE_EQ(calib.intrinsics.cx, 320);
+  EXPECT_DOUBLE_EQ(calib.intrinsics.cy, 240);
+  EXPECT_DOUBLE_EQ(calib.intrinsics.dist[4], 0.05);
+  EXPECT_THROW(loadCameraCalibration(path), std::runtime_error);
+}

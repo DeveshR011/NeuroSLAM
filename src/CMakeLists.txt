@@ -9,7 +9,7 @@ endfunction()
 neuroslam_module(core core/camera.cpp core/latency.cpp core/timestamps.cpp)
 target_link_libraries(neuroslam_core PUBLIC Eigen3::Eigen opencv_core opencv_calib3d)
 
-neuroslam_module(io io/tum_dataset.cpp)
+neuroslam_module(io io/tum_dataset.cpp io/calibration.cpp)
 target_link_libraries(neuroslam_io PUBLIC neuroslam::core PRIVATE opencv_imgcodecs opencv_imgproc)
 
 neuroslam_module(inference inference/onnx_model.cpp)
@@ -29,3 +29,13 @@ target_link_libraries(neuroslam_mapping PUBLIC neuroslam::core PRIVATE nanoflann
 
 neuroslam_module(eval eval/metrics.cpp eval/depth_metrics.cpp)
 target_link_libraries(neuroslam_eval PUBLIC neuroslam::core)
+
+neuroslam_module(backend backend/bow.cpp backend/pose_graph.cpp backend/bundle_adjustment.cpp
+                 backend/slam_backend.cpp)
+target_link_libraries(neuroslam_backend PUBLIC neuroslam::core neuroslam::features neuroslam::odometry
+                      PRIVATE Ceres::ceres)
+
+# Owns threads, queues and live input; algorithms are plugged in by the caller.
+neuroslam_module(runtime runtime/frame_sources.cpp runtime/pipeline.cpp)
+target_link_libraries(neuroslam_runtime PUBLIC neuroslam::io neuroslam::features neuroslam::odometry opencv_videoio
+                      PRIVATE opencv_imgproc)

@@ -9,13 +9,14 @@ Module names refer to [ARCHITECTURE.md](ARCHITECTURE.md).
 | 1 | RGB-D visual odometry baseline | core, io, features, odometry, eval | ✅ done |
 | 2 | Keyframes + point-cloud mapping | mapping | ✅ done (fr1/xyz only) |
 | 3 | Neural perception via ONNX | inference, depth, features (SuperPoint) | ✅ done (see scope notes) |
-| 4 | SLAM backend | backend | planned |
-| 5 | Concurrent runtime + live camera | runtime | planned |
+| 4 | SLAM backend | backend | ✅ done (see scope notes) |
+| 5 | Concurrent runtime + live camera | runtime | ✅ done (RGB-D live camera untested) |
 | 6 | Qt6 Perception Studio | gui | planned |
 | 7 | Experiments + ablations report | — | planned |
 
 **Setup for all results below:** TUM RGB-D `freiburg1_xyz` (792 associated
-frames), factory fr1 calibration, ORB/SuperPoint capped at 1000 features,
+frames; from Phase 4 also `freiburg3_long_office_household`, 2,488 frames
+with one large loop), factory calibration, ORB/SuperPoint capped at 1000 features,
 ratio test 0.8, PnP-RANSAC 3 px / 200 iterations, one run per configuration.
 Hardware: laptop, Intel CPU, NVIDIA RTX 4050 Laptop (6 GB) via DirectML,
 ONNX Runtime 1.24.4. Release build. Latency is wall clock per frame.
@@ -175,20 +176,114 @@ Pre- and post-processing stay under 2 ms (GPU path) / 16 ms (CPU path).
 
 ---
 
-## Phase 4: SLAM backend
-- Pose graph over keyframes (g2o or Ceres, SE(3) edges with information matrices, robust kernel).
-- Loop-closure detection (bag of words over ORB/SuperPoint descriptors) + geometric verification.
-- Local bundle adjustment over a sliding window of keyframes; optional depth-scale variable for RGB-only runs.
-- PCL for ICP refinement if needed (ADR-008).
+## Phase 4: SLAM backend ✅
+`backend` module, on Ceres 2.2 (ADR-011):
+- **Pose graph** over keyframes. It has SE(3) odometry and loop edges with diagonal information (σ = 2 cm, 1°) and a Huber loss on loop edges, solved by sparse Cholesky.
+- **Loop closure** uses a bag-of-words vocabulary tree: k = 10, 4 levels, 10,000 words, TF-IDF weighting (ADR-012). `neuroslam_vocab` trains it on fr1/xyz, a different scene from fr3.
+  - Candidates are keyframes at least 10 s older whose score is at least 0.3 × the score against the previous keyframe.
+  - The best 3 candidates are checked by PnP-RANSAC using the candidate's depth, and a loop needs at least 50 inliers.
+  - Each accepted loop triggers a full pose-graph optimization.
+- **Local bundle adjustment** over the newest 8 keyframes:
+  - Matches between every pair in the window are checked by PnP and chained into tracks.
+  - The cost is reprojection error with the full distortion model, plus a virtual-stereo disparity term (bf = 40) where depth is known, under a Huber loss. The oldest keyframe is fixed.
+  - The refined relative poses replace the odometry edges inside the window.
+- **The tracker is never corrected** (ADR-013). Each frame records the keyframe it was tracked against and its pose relative to that keyframe, and is re-anchored on the corrected keyframe at the end.
+- `neuroslam_vo --slam` runs the backend on the tracking thread after each keyframe. `neuroslam_run --slam` runs it on its own thread.
 
-**Exit.** On a sequence with a revisit (e.g. fr3/long_office_household), ATE with loop closure is lower than without. Both numbers recorded.
+### Experiment 4: Backend ablation (exit criterion)
+fr3/long_office_household with Kinect depth:
 
-## Phase 5: Concurrent runtime and live input
-- Bounded, timestamped producer/consumer queues; stage workers (capture → depth/features → tracking → mapping).
-- Back-pressure policy: drop the oldest frame at capture when tracking falls behind, and count the drops.
-- Live webcam / RGB-D camera input with calibration from a file.
+| Features | Backend | Loops | ATE SE(3) | ATE Sim(3) (scale) | RPE trans / rot (per s) | Backend per keyframe |
+|---|---|---|---|---|---|---|
+| ORB | none (odometry) | — | 16.96 cm | 16.54 cm (0.982) | 1.56 cm / 0.63° | — |
+| ORB | local BA only | — | 9.16 cm | 8.83 cm (0.988) | 1.34 cm / 0.57° | 64 ms |
+| ORB | loop closure only | 31 | 6.27 cm | 3.84 cm (1.025) | 1.50 cm / 0.60° | 9 ms |
+| **ORB** | **BA + loop closure** | 31 | **2.86 cm** | 2.32 cm (1.008) | 1.29 cm / 0.55° | 74 ms |
+| SuperPoint, `--depth-edge 0.02` | none (odometry) | — | 10.93 cm | 10.59 cm (0.987) | 1.54 cm / 0.69° | — |
+| **SuperPoint, `--depth-edge 0.02`** | **BA + loop closure** | 31 | **2.11 cm** | 1.75 cm (1.006) | 1.23 cm / 0.55° | 99 ms |
 
-**Exit.** Sustained 30 FPS input for 5 minutes with bounded queue depth; p95 end-to-end latency reported; drop rate reported.
+**Exit criterion met.** Loop closure lowers ATE from 16.96 to 2.86 cm with ORB and from 10.93 to 2.11 cm with SuperPoint.
+
+- **Local BA and loop closure fix different errors, and the gains add up.**
+  - BA alone removes 46% of the error by making each keyframe-to-keyframe step more accurate.
+  - Loop closure alone pulls the end of the loop back onto the start. It leaves a 2.5% scale error (Sim(3) 3.84 cm vs SE(3) 6.27 cm), which the BA-refined steps remove.
+- **No false loops.** Every accepted loop's relative pose was compared with ground truth.
+  - ORB: median error 1.4 cm / 0.46°, worst 3.8 cm / 1.4°.
+  - SuperPoint: worst 4.6 cm. No loop was off by more than 10 cm in either run.
+- **fr1/xyz** also has frequent loops, because the camera moves back and forth over one desk. ORB improves from 3.42 to 1.40 cm (29 loops), and SuperPoint from 3.11 to 1.13 cm (26 loops).
+- **Cost.** For ORB, the backend takes 74 ms per keyframe: window matching 34 ms, BA 30 ms, loop detection 10 ms, plus 4 ms of pose-graph optimization per loop. A keyframe arrives about every 0.4 s. Run inline, the backend raises the sequential app's p95 frame time to 97 ms; Phase 5 moves it off the tracking thread.
+
+### RGB-only SLAM (SuperPoint + network depth, fr3)
+| Run | ATE SE(3) | ATE Sim(3) (scale) | Loops (off by > 10 cm vs GT) |
+|---|---|---|---|
+| odometry | 88.6 cm | 58.8 cm (0.749) | — |
+| BA + loop closure | 86.8 cm | **21.2 cm** (0.709) | 37 (10) |
+
+The backend cuts the scale-aligned error by 64%, but it cannot fix the metric scale. On fr3 the network reads depth about 1.27× too far (median scale 0.788), and every constraint inherits that error. Loop edges are scaled too, so 10 of 37 are off by more than 10 cm, and the worst is off by 7.2° in rotation. The Huber loss keeps them from dominating.
+
+### Scope notes
+- **Not done: the depth-scale variable for RGB-only runs.** Every constraint is in network-depth units, so one global scale cannot be observed from them. Estimating it needs an outside metric reference, such as an IMU, a known object size or a few frames of sensor depth.
+- **PCL/ICP was not needed.** PnP plus BA on depth-lifted features already reaches 2–3 cm (ADR-008 stands).
+- **Missing for long runs: keyframe culling and relocalization.** Memory grows with every keyframe, and a lost tracker does not recover.
+- Only one sequence with a large loop was tested. Multi-sequence numbers are a Phase 7 task.
+
+## Phase 5: Concurrent runtime and live input ✅
+- **`runtime` module.**
+  - `BoundedQueue` blocks or drops the oldest item when full, and counts drops and peak depth.
+  - `runPipeline` runs four threads: capture → perception (network depth + features) → tracking → keyframe (backend + map). The stages are plugged in as functions (ADR-014).
+- **Back-pressure.** The capture queue (2 slots, drop-oldest) is the only place a frame can be dropped.
+  - Perception hands frames to tracking through a blocking 2-slot queue.
+  - Keyframes go through a blocking 64-slot queue and are never dropped.
+- **Sources.**
+  - `TumReplaySource` replays a dataset on a fixed 30 FPS schedule. Optionally it plays forward and then backward ("pingpong"), so an 83 s sequence can run for 5 minutes with continuous motion.
+  - `CameraSource` reads a webcam through Media Foundation.
+  - Camera models load from OpenCV calibration files (`io/calibration`).
+- **Timer resolution.** `neuroslam_run` asks Windows for 1 ms timer resolution; with the default 15.6 ms ticks, replay pacing would jitter.
+- **`neuroslam_run`** reports per-stage latency, end-to-end latency (from capture returning to the pose being available), drops, and peak queue depths. Rates are measured over the stream, not counting source start-up.
+
+### Experiment 5: Sustained 30 FPS (exit criterion)
+fr3/long_office_household replayed at 30 FPS with the backend on (BA + loop closure):
+
+| Run | Duration | Captured | Tracked | Dropped | Peak queue depth: capture / perception / keyframe | End-to-end p50 / p95 / max | Peak memory |
+|---|---|---|---|---|---|---|---|
+| **ORB + Kinect, pingpong** | 300 s | 9,000 (30.00 FPS) | 9,000 | **0%** | 1/2, 1/2, 2/64 | **7.2 / 11.2 / 33.1 ms** | 108 MB |
+| SuperPoint + network depth (RGB only), pingpong | 300 s | 9,000 (29.96 FPS) | 5,462 (18.2 FPS) | 39.3% | 2/2, 1/2, 4/64 | 125 / 153 / 343 ms | 1,261 MB |
+| same, capture queue of 1 | 60 s | 1,800 | 1,122 (18.7 FPS) | 37.7% | 1/1, 1/2, 1/64 | 87 / 110 / 136 ms | — |
+
+**Exit criterion met for ORB + Kinect.** The run lasted 5 minutes at 30 FPS with no drops, no queue held more than 1 frame, and p95 end-to-end latency was 11 ms.
+- Per frame, perception took 5.4 ms and tracking 2.3 ms.
+- The backend took 103 ms per keyframe on its own thread: 773 keyframes and 589 loop closures, because the replay keeps revisiting the same office.
+
+**RGB-only does not sustain 30 FPS.**
+- The GPU runs depth (≈ 41 ms) and SuperPoint (≈ 10 ms) on every frame, so perception takes 55 ms. About 18 FPS gets tracked, and the rest is dropped at capture, as designed. The queues stay bounded.
+- Tracking takes 20 ms instead of ORB's 2.3 ms, because float descriptor matching competes with the backend's window matching for CPU.
+- Most of the end-to-end latency is time spent waiting in the capture queue. With one slot instead of two, p50 falls from 125 to 87 ms at the same throughput.
+- Memory grows by about 1.2 MB per keyframe, mostly SuperPoint descriptors, because keyframes are never culled.
+
+**Single real-time pass (no pingpong), compared with the sequential app:**
+
+| Run | Dropped | ATE with backend | Sequential app |
+|---|---|---|---|
+| ORB + Kinect | 0% (0.24% in an earlier identical run) | 2.86 cm | 2.86 cm |
+| SuperPoint + network depth, capture queue of 1 | 41.0% | Sim(3) 23.4 cm (0.691) | Sim(3) 21.2 cm |
+
+- **ORB:** with no frame dropped, the threaded pipeline reproduces the sequential trajectory exactly.
+  - An earlier identical run dropped 6 consecutive frames (559–564) in one stall of about 200 ms. The stall did not repeat, and that run's ATE was also 2.86 cm.
+- **RGB-only:** tracking survives dropping 41% of frames (0 lost), and Sim(3) ATE is only 2.2 cm worse than when every frame is processed.
+
+### Live webcam (30 s)
+- **Setup:** the laptop's ACER HD webcam is colour only, so depth came from the network.
+  - It ran at 640×480 with approximate, uncalibrated intrinsics (`config/webcam_640x480_approx.yaml`).
+  - The pipeline was SuperPoint + network depth + backend with a capture queue of 1.
+- **Camera:** it took 5.5 s to deliver its first frame, then delivered 903 frames in 30 s (30 FPS).
+- **Throughput:** 565 frames were tracked (about 18.8 FPS), 37% were dropped and none were lost.
+- **Latency:** end-to-end p50 77 ms, p95 108 ms. Perception took 52 ms and tracking 7 ms.
+- **Caveat:** the camera sat still on the desk (2 keyframes), so this tested the runtime, not tracking accuracy.
+
+### Scope notes
+- **No live RGB-D camera.** `CameraSource` reads colour only, and live depth comes from the network. A Kinect or RealSense needs its vendor SDK. No such camera was available.
+- **The webcam intrinsics are a guess** (about 67° field of view). Calibrate with a checkerboard for real use.
+- **Replay depends on the disk.** Dataset replay decodes PNGs on the capture thread, so a disk stall delays frames. One 5 s run right after a build captured only 22 FPS; repeats ran at 29.9 FPS.
 
 ## Phase 6: Qt6 Perception Studio
 - Panels: camera feed, depth view, feature matches, 3D map + trajectory (OpenGL), telemetry (FPS, per-stage latency, CPU/GPU/memory).

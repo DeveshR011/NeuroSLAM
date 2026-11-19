@@ -7,9 +7,10 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 include(CTest)  # provides BUILD_TESTING (ON by default)
 
-find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs features2d calib3d)
+find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs features2d calib3d videoio)
 find_package(Eigen3 CONFIG REQUIRED)
 find_package(nanoflann CONFIG REQUIRED)
+find_package(Ceres CONFIG REQUIRED)
 
 # ONNX Runtime (DirectML build) and the DirectML redistributable, downloaded by
 # scripts/fetch_deps.ps1 (see ADR-009). Windows x64 only.

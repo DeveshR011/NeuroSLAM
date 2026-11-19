@@ -25,6 +25,9 @@ PointCloud cloudFromRgbd(const cv::Mat& color_bgr, const cv::Mat& depth_m, const
                          const Pose& T_world_cam, int stride = 4, double min_depth_m = 0.1,
                          double max_depth_m = 4.0);
 
+/// Maps every point through T (for example camera frame -> world frame).
+PointCloud transformCloud(const PointCloud& cloud, const Pose& T);
+
 /// Replaces the points in each occupied cubic voxel by their centroid with the
 /// mean colour (the PCL VoxelGrid filter).
 PointCloud voxelDownsample(const PointCloud& cloud, double voxel_size_m);

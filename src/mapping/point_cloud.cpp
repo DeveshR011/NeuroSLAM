@@ -66,6 +66,16 @@ PointCloud cloudFromRgbd(const cv::Mat& color_bgr, const cv::Mat& depth_m, const
   return cloud;
 }
 
+PointCloud transformCloud(const PointCloud& cloud, const Pose& T) {
+  PointCloud out;
+  out.reserve(cloud.size());
+  for (const ColoredPoint& p : cloud) {
+    const Eigen::Vector3d q = T * Eigen::Vector3d(p.x, p.y, p.z);
+    out.push_back({static_cast<float>(q.x()), static_cast<float>(q.y()), static_cast<float>(q.z()), p.r, p.g, p.b});
+  }
+  return out;
+}
+
 PointCloud voxelDownsample(const PointCloud& cloud, double voxel_size_m) {
   if (voxel_size_m <= 0.0) throw std::invalid_argument("voxelDownsample: voxel size must be positive");
   struct Accumulator {

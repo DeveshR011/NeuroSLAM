@@ -8,10 +8,13 @@ add_executable(neuroslam_tests
   test_mapping.cpp
   test_eval.cpp
   test_inference.cpp
+  test_backend.cpp
+  test_runtime.cpp
 )
 target_link_libraries(neuroslam_tests PRIVATE
   neuroslam::core neuroslam::io neuroslam::features neuroslam::depth neuroslam::odometry
-  neuroslam::mapping neuroslam::eval opencv_calib3d opencv_imgproc GTest::gtest_main
+  neuroslam::mapping neuroslam::eval neuroslam::backend neuroslam::runtime opencv_calib3d opencv_imgproc
+  GTest::gtest_main
 )
 # Model- and dataset-dependent tests skip themselves when these are absent.
 target_compile_definitions(neuroslam_tests PRIVATE
