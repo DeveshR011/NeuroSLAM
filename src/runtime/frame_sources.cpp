@@ -52,6 +52,11 @@ std::optional<RgbdFrame> TumReplaySource::next() {
   return frame;
 }
 
+void TumReplaySource::restartPacing() {
+  start_ = Clock::now() - std::chrono::duration_cast<Clock::duration>(
+                              std::chrono::duration<double>(static_cast<double>(emitted_) / options_.fps));
+}
+
 CameraSource::CameraSource(const CameraOptions& options) : options_(options) {
   if (!capture_.open(options.index, cv::CAP_MSMF)) {
     throw std::runtime_error("cannot open camera " + std::to_string(options.index));

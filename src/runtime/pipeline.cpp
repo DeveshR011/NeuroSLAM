@@ -43,7 +43,9 @@ PipelineReport runPipeline(const PipelineStages& stages, const PipelineConfig& c
   if (!stages.capture || !stages.perceive || !stages.track) {
     throw std::invalid_argument("runPipeline: capture, perceive and track are required");
   }
-  BoundedQueue<Captured> captured(config.capture_capacity, OverflowPolicy::DropOldest);
+  BoundedQueue<Captured> captured(config.capture_capacity,
+                                  config.drop_frames ? OverflowPolicy::DropOldest : OverflowPolicy::Block);
+  PipelineCounters* counters = config.counters;
   BoundedQueue<Perceived> perceived(config.perception_capacity, OverflowPolicy::Block);
   BoundedQueue<KeyframeJob> keyframes(config.keyframe_capacity, OverflowPolicy::Block);
 
@@ -77,6 +79,10 @@ PipelineReport runPipeline(const PipelineStages& stages, const PipelineConfig& c
           if (report.captured++ == 0) first = now;
           report.stream_s = std::chrono::duration<double>(now - first).count();
           if (!captured.push({std::move(*frame), now})) break;
+          if (counters) {
+            counters->captured = report.captured;
+            counters->dropped = captured.dropped();
+          }
         }
       } catch (...) {
         fail();
@@ -107,6 +113,7 @@ PipelineReport runPipeline(const PipelineStages& stages, const PipelineConfig& c
           report.end_to_end_ms.add(
               std::chrono::duration<double, std::milli>(Clock::now() - item->captured_at).count());
           report.frames.push_back({item->frame.id, item->frame.timestamp, result});
+          if (counters) ++counters->tracked;
           if (result.is_keyframe && stages.keyframe) {
             if (!keyframes.push({std::move(item->frame), std::move(item->features), result})) break;
           }

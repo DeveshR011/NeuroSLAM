@@ -98,6 +98,23 @@ TEST(Pipeline, SlowTrackingDropsOldestCapturedFramesAndStaysBounded) {
   for (std::size_t i = 1; i < report.frames.size(); ++i) EXPECT_LT(report.frames[i - 1].id, report.frames[i].id);
 }
 
+TEST(Pipeline, BlockingCaptureProcessesEveryFrameAndCountsLive) {
+  std::vector<std::uint64_t> keyframes;
+  PipelineCounters counters;
+  PipelineConfig config;
+  config.drop_frames = false;  // the evaluation mode of the studio
+  config.counters = &counters;
+  // The same overload as above, but the source now waits instead of dropping.
+  const PipelineReport report = runPipeline(fakeStages(200, 0us, 1000us, &keyframes), config);
+
+  ASSERT_EQ(report.frames.size(), 200u);
+  EXPECT_EQ(report.capture_queue.dropped, 0u);
+  for (std::size_t i = 0; i < report.frames.size(); ++i) EXPECT_EQ(report.frames[i].id, i);
+  EXPECT_EQ(counters.captured.load(), 200u);
+  EXPECT_EQ(counters.tracked.load(), 200u);
+  EXPECT_EQ(counters.dropped.load(), 0u);
+}
+
 TEST(Pipeline, StageExceptionStopsThePipelineAndPropagates) {
   std::vector<std::uint64_t> keyframes;
   PipelineStages stages = fakeStages(1000, 100us, 0us, &keyframes);

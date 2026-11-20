@@ -4,11 +4,13 @@ Hybrid classical + learned visual SLAM in C++20.
 - **Inputs:** ORB or SuperPoint features; Kinect or neural (Depth Anything V2) depth.
 - **SLAM:** keyframe PnP-RANSAC tracking, then a Ceres backend with local bundle adjustment, bag-of-words loop closure and pose-graph optimization.
 - **Runtime:** a threaded pipeline with bounded queues, fed by a webcam or a dataset replayed in real time.
+- **Perception Studio:** a Qt6 GUI with live camera, depth and match views, a 3D OpenGL map, telemetry, run controls, map export and session files.
 - **Output and evaluation:** coloured point-cloud maps, plus in-tree evaluation (ATE, RPE, depth error, per-stage latency).
 - **Neural models** run through ONNX Runtime on the CPU or any DirectX 12 GPU (DirectML).
 
 - Design, conventions and decision records: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - Phases, exit criteria and **measured results**: [docs/ROADMAP.md](docs/ROADMAP.md)
+- Multi-sequence experiments and ablations: [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md)
 
 ## Results at a glance (RTX 4050 Laptop)
 
@@ -28,6 +30,17 @@ Hybrid classical + learned visual SLAM in C++20.
 | ORB + Kinect depth | 16.96 cm | **2.86 cm** |
 | SuperPoint + Kinect depth, `--depth-edge 0.02` | 10.93 cm | **2.11 cm** |
 | SuperPoint + neural depth (RGB only), Sim(3) | 58.8 cm | 21.2 cm |
+
+**Full system on four TUM sequences** (ATE RMSE in cm; sequential time per frame)
+
+| Pipeline (BA + loop closure) | fr1/xyz | fr1/desk | fr2/xyz | fr3/office | ms / frame |
+|---|---|---|---|---|---|
+| SuperPoint + Kinect depth | 1.13 | 1.69 | 1.60 | 2.11 | 41 |
+| ORB + Kinect depth | 1.41 | 2.45 | 1.43 | 3.21 | 21 |
+| SuperPoint + neural depth (RGB only), Sim(3) | 1.72 | 7.27 | 4.33 | 21.15 | 90 |
+
+The Kinect rows use `--depth-edge 0.02`, which makes no difference once the backend runs.
+Removing loop closure roughly doubles the error (+99%); replacing neural depth with Kinect depth cuts RGB-only error by 79%.
 
 **Threaded runtime:** ORB + Kinect + backend ran for 5 minutes at 30 FPS with 0 dropped frames and 11 ms p95 end-to-end latency. The camera-free path (network depth) tracks about 18 FPS and drops the rest at capture.
 
@@ -49,9 +62,12 @@ src/backend     BoW vocabulary + loop detection, local bundle adjustment, pose g
 src/runtime     threads, bounded queues, paced dataset replay, webcam source
 apps/           neuroslam_vo (sequential run + evaluate), neuroslam_run (threaded runtime),
                 neuroslam_vocab (train a vocabulary), neuroslam_bench (model latency CPU vs GPU)
+apps/studio/    neuroslam_studio: Qt6 Perception Studio (GUI) and its Qt-free run engine
 config/         camera calibration files (OpenCV format)
 tests/          GoogleTest unit tests; model/dataset tests skip when files are absent
-scripts/        fetch_deps.ps1: ONNX Runtime + DirectML + models (pinned versions and hashes)
+scripts/        fetch_deps.ps1: ONNX Runtime + DirectML + models (pinned versions and hashes);
+                run_experiments.py + make_report.py: the Phase 7 experiment matrix and report
+docs/           ARCHITECTURE.md, ROADMAP.md, EXPERIMENTS.md (multi-sequence results), figures/
 ```
 
 ## Build (Windows x64, MSVC)
@@ -69,6 +85,14 @@ ctest --preset release
 
 Dependencies are release-only (`x64-windows-release` triplet), so build `Release` or
 `RelWithDebInfo`, not `Debug` (ADR-001).
+
+The Perception Studio needs Qt 6.5+ (msvc2022_64, with the OpenGL module), for example from the
+Qt online installer. Point CMake at it once; without Qt everything else still builds:
+
+```powershell
+cmake --preset msvc -DNEUROSLAM_QT_DIR=C:/Qt/6.8.3/msvc2022_64   # or set the QT_DIR environment variable
+cmake --build --preset release                                    # windeployqt copies the Qt DLLs
+```
 
 ## Run
 
@@ -88,13 +112,27 @@ $bin = "build\msvc\apps\Release"
 & $bin\neuroslam_bench.exe data\rgbd_dataset_freiburg1_xyz
 ```
 
+Perception Studio (GUI): pick a sequence or webcam, features, depth source and backend, then Start.
+"Process every frame" reproduces `neuroslam_vo` exactly; unticked, frames are dropped like a live camera.
+
+```powershell
+& build\msvc\apps\studio\Release\neuroslam_studio.exe
+# scripted: run, save results, the map and a screenshot, then exit
+& build\msvc\apps\studio\Release\neuroslam_studio.exe --dataset data\rgbd_dataset_freiburg1_xyz --backend loops `
+    --no-pacing --autorun --save-session results\run.json --export-map results\map.ply --screenshot results\run.png --quit-when-done
+```
+
+Multi-sequence experiments (Phase 7): `python scripts/run_experiments.py`, then `python scripts/make_report.py`
+(writes `docs/EXPERIMENTS.md` and `docs/figures/`).
+
 `neuroslam_vo` options:
 - `--features orb|superpoint`, `--depth sensor|neural`, `--device cpu|dml`, `--models DIR`
 - `--depth-height N`: depth network input height, a multiple of 14.
-- `--depth-edge R`: skip keypoints whose 3×3 depth window spans more than R × depth. 0.02 helps SuperPoint with sensor depth.
+- `--depth-edge R`: skip keypoints whose 3×3 depth window spans more than R × depth. 0.02 fixed SuperPoint odometry on fr1/xyz but did not help on other sequences (Phase 7).
 - `--frame-to-frame`: track against the previous frame instead of keyframes.
 - `--map FILE.ply|.pcd`: export the keyframe point-cloud map.
 - `--slam`: run the backend. Tune it with `--ba-window N` (0 turns BA off), `--no-loops` and `--vocab FILE`.
+- `--metrics FILE`: write every result as JSON. `--map-eval`: score the map against a reference built from ground-truth poses and Kinect depth.
 
 `neuroslam_run` takes the same options, plus:
 - `--source tum:DIR|camera:N` and `--calib FILE`
@@ -112,6 +150,8 @@ Fetched by `scripts/fetch_deps.ps1`, never committed:
 - Depth Anything V2 Small, metric indoor, ONNX export by [fabio-sim/Depth-Anything-ONNX](https://github.com/fabio-sim/Depth-Anything-ONNX), Apache-2.0.
 - SuperPoint, ONNX export by [fabio-sim/LightGlue-ONNX](https://github.com/fabio-sim/LightGlue-ONNX). The Magic Leap weights are licensed for **non-commercial research use only**.
 - ONNX Runtime (MIT) and DirectML redistributable (Microsoft), from nuget.org.
+
+Qt 6 (LGPL-3.0) is linked dynamically and deployed next to the studio by `windeployqt`.
 
 Built by vcpkg: OpenCV (Apache-2.0), Eigen (MPL-2.0), Ceres Solver (Apache-2.0) with glog/gflags
 (BSD-3-Clause) and METIS (Apache-2.0), nanoflann (BSD-2-Clause), GoogleTest (BSD-3-Clause).

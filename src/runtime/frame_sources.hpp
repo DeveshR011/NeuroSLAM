@@ -30,6 +30,10 @@ class TumReplaySource {
   std::optional<RgbdFrame> next();
   const CameraIntrinsics& camera() const { return sequence_.camera; }
 
+  /// Restarts the schedule so the next frame is due now, e.g. after a pause;
+  /// otherwise the frames missed while paused would be released in a burst.
+  void restartPacing();
+
  private:
   TumSequence sequence_;
   ReplayOptions options_;

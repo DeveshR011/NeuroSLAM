@@ -80,6 +80,10 @@ TrackResult RgbdOdometry::track(const RgbdFrame& frame, const Features& features
   result.inliers = static_cast<int>(pnp->inliers.size());
   result.status = TrackStatus::Tracked;
   last_pose_ = result.T_world_cam;
+  if (params_.record_matches) {
+    result.inlier_matches.reserve(pnp->inliers.size());
+    for (const int i : pnp->inliers) result.inlier_matches.emplace_back(kf_pixels[i], cur_pixels[i]);
+  }
 
   if (needsNewKeyframe(T_kf_cur, result.inliers)) {
     keyframe_ = Keyframe{frame.id, features, frame.depth, result.T_world_cam};

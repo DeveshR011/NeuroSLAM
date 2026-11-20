@@ -53,6 +53,18 @@ TEST(StatisticalOutlierRemoval, DropsIsolatedPoint) {
   EXPECT_TRUE(std::none_of(out.begin(), out.end(), [](const auto& p) { return p.x > 0.5f; }));
 }
 
+TEST(NearestDistances, DistanceToClosestReferencePoint) {
+  const PointCloud reference{{0.f, 0.f, 0.f}, {1.f, 0.f, 0.f}, {0.f, 2.f, 0.f}};
+  const PointCloud query{{0.1f, 0.f, 0.f}, {1.f, 0.f, 0.5f}, {0.f, 2.f, 0.f}, {5.f, 0.f, 0.f}};
+  const std::vector<float> d = nearestDistances(query, reference);
+  ASSERT_EQ(d.size(), 4u);
+  EXPECT_NEAR(d[0], 0.1f, 1e-6f);
+  EXPECT_NEAR(d[1], 0.5f, 1e-6f);
+  EXPECT_NEAR(d[2], 0.0f, 1e-6f);
+  EXPECT_NEAR(d[3], 4.0f, 1e-6f);
+  EXPECT_THROW(nearestDistances(query, {}), std::invalid_argument);
+}
+
 TEST(PointCloudExport, PlyHeaderAndPayloadSize) {
   const PointCloud cloud{{1, 2, 3, 4, 5, 6}, {7, 8, 9, 10, 11, 12}};
   std::ostringstream out(std::ios::binary);

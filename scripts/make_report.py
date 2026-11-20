@@ -1,0 +1,432 @@
+"""Builds the Phase 7 report from results/phase7 (see run_experiments.py).
+
+Writes the tables between the GENERATED markers of docs/EXPERIMENTS.md (text
+outside the markers is kept) and the figures to docs/figures/.
+
+    python scripts/make_report.py
+"""
+
+import json
+import math
+import re
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+RESULTS = ROOT / "results/phase7"
+DOC = ROOT / "docs/EXPERIMENTS.md"
+FIGURES = ROOT / "docs/figures"
+BEGIN, END = "<!-- BEGIN GENERATED -->", "<!-- END GENERATED -->"
+
+SEQUENCES = ["fr1_xyz", "fr1_desk", "fr2_xyz", "fr3_office"]
+SEQ_LABEL = {"fr1_xyz": "fr1/xyz", "fr1_desk": "fr1/desk", "fr2_xyz": "fr2/xyz", "fr3_office": "fr3/office"}
+
+# Configurations: label, depth source. Network-depth runs are scored with Sim(3) ATE.
+CONFIGS = {
+    "odo_orb": ("ORB, odometry", "kinect"),
+    "odo_orb_edge": ("ORB + edge filter, odometry", "kinect"),
+    "odo_sp": ("SuperPoint, odometry", "kinect"),
+    "odo_sp_edge": ("SuperPoint + edge filter, odometry", "kinect"),
+    "slam_sp_edge": ("**Full RGB-D**: SuperPoint + edge filter, BA + loops", "kinect"),
+    "slam_orb_edge": ("ORB + edge filter, BA + loops", "kinect"),
+    "ba_sp_edge": ("SuperPoint + edge filter, BA only", "kinect"),
+    "slam_sp": ("SuperPoint, BA + loops", "kinect"),
+    "odo_orb_net": ("ORB + network depth, odometry", "net"),
+    "odo_sp_net": ("SuperPoint + network depth, odometry", "net"),
+    "slam_sp_net": ("**Full RGB-only**: SuperPoint + network depth, BA + loops", "net"),
+    "slam_orb_net": ("ORB + network depth, BA + loops", "net"),
+    "ba_sp_net": ("SuperPoint + network depth, BA only", "net"),
+}
+
+# Reference palette (dataviz skill, light mode): categorical slots in fixed order.
+SURFACE, TEXT, TEXT2, GRID = "#fcfcfb", "#0b0b0b", "#52514e", "#e4e3df"
+SLOTS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4"]
+
+
+def load():
+    data = {}
+    for seq in SEQUENCES:
+        for cfg in CONFIGS:
+            path = RESULTS / seq / f"{cfg}.json"
+            if path.exists():
+                data[(seq, cfg)] = json.loads(path.read_text(encoding="utf-8"))
+    return data
+
+
+def num(x):
+    return 0.0 if x is None or (isinstance(x, float) and math.isnan(x)) else float(x)
+
+
+def ate_cm(m, cfg):
+    """Headline ATE: SE(3) with Kinect depth, Sim(3) with network depth (no metric scale)."""
+    key = "ate_sim3_m" if CONFIGS[cfg][1] == "net" else "ate_m"
+    return 100 * m["final"][key]
+
+
+def stage_ms(m):
+    lat = m["latency_ms"]
+    frames = m["frames"]
+
+    def amortized(name):
+        s = lat.get(name)
+        return num(s["mean"]) * num(s["n"]) / frames if s and num(s["n"]) else 0.0
+
+    return {
+        "depth network": num(lat["depth"]["mean"]) if num(lat["depth"]["n"]) else 0.0,
+        "features": num(lat["extract"]["mean"]),
+        "tracking": num(lat["track"]["mean"]),
+        "backend": amortized("backend_per_kf"),
+        "map": amortized("map_per_kf"),
+    }
+
+
+def processing_ms(m):
+    """Per-frame time without disk loading."""
+    return num(m["latency_ms"]["total"]["mean"]) - num(m["latency_ms"]["load"]["mean"])
+
+
+def fmt(x, digits=2):
+    return "–" if x is None else f"{x:.{digits}f}"
+
+
+def table(header, rows):
+    out = ["| " + " | ".join(header) + " |", "|" + "|".join("---" for _ in header) + "|"]
+    out += ["| " + " | ".join(str(c) for c in row) + " |" for row in rows]
+    return "\n".join(out)
+
+
+def mean(values):
+    values = [v for v in values if v is not None]
+    return sum(values) / len(values) if values else None
+
+
+def main_table(data):
+    header = ["Configuration", "ATE"] + [SEQ_LABEL[s] for s in SEQUENCES] + ["Mean", "ms / frame"]
+    rows = []
+    for cfg, (label, depth) in CONFIGS.items():
+        cells = [ate_cm(data[(s, cfg)], cfg) if (s, cfg) in data else None for s in SEQUENCES]
+        times = [processing_ms(data[(s, cfg)]) for s in SEQUENCES if (s, cfg) in data]
+        rows.append([label, "Sim(3)" if depth == "net" else "SE(3)"] + [fmt(c) for c in cells] +
+                    [fmt(mean(cells)), fmt(mean(times), 1)])
+    return table(header, rows)
+
+
+def exp1_table(data):
+    header = ["Sequence", "Features", "Edge filter", "Inliers / frame", "ATE SE(3)", "ATE Sim(3) (scale)",
+              "RPE trans / rot (per s)"]
+    rows = []
+    for seq in SEQUENCES:
+        for cfg, feat, edge in [("odo_orb", "ORB", "off"), ("odo_orb_edge", "ORB", "0.02"),
+                                ("odo_sp", "SuperPoint", "off"), ("odo_sp_edge", "SuperPoint", "0.02")]:
+            m = data.get((seq, cfg))
+            if not m:
+                continue
+            f = m["final"]
+            rows.append([SEQ_LABEL[seq], feat, edge, f"{m['inliers']:.0f}", f"{100 * f['ate_m']:.2f} cm",
+                         f"{100 * f['ate_sim3_m']:.2f} cm ({f['sim3_scale']:.3f})",
+                         f"{100 * f['rpe_trans_m']:.2f} cm / {f['rpe_rot_deg']:.2f}°"])
+    return table(header, rows)
+
+
+def exp2_table(data):
+    header = ["Sequence", "AbsRel raw", "δ<1.25 raw", "AbsRel scaled", "δ<1.25 scaled", "Median scale",
+              "ORB + net ATE SE(3) / Sim(3) (scale)", "SuperPoint + net ATE SE(3) / Sim(3) (scale)"]
+    rows = []
+    for seq in SEQUENCES:
+        m = data.get((seq, "odo_sp_net"))
+        o = data.get((seq, "odo_orb_net"))
+        if not m:
+            continue
+        raw, sc = m["depth_raw"], m["depth_scaled"]
+
+        def ate(r):
+            if not r:
+                return "–"
+            f = r["final"]
+            return f"{100 * f['ate_m']:.1f} / {100 * f['ate_sim3_m']:.2f} cm ({f['sim3_scale']:.3f})"
+
+        rows.append([SEQ_LABEL[seq], f"{raw['abs_rel']:.3f}", f"{raw['delta1']:.3f}", f"{sc['abs_rel']:.3f}",
+                     f"{sc['delta1']:.3f}", f"{sc['scale']:.3f}", ate(o), ate(m)])
+    return table(header, rows)
+
+
+def exp3_tables(data):
+    rows = []
+    bench = RESULTS / "bench.log"
+    if bench.exists():
+        pattern = re.compile(r"^(\S+)\s+(cpu|dml)\s+(\d+x\d+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)")
+        found = {}
+        for line in bench.read_text(encoding="utf-8").splitlines():
+            g = pattern.match(line)
+            if g:
+                found[(g[1], g[3], g[2])] = (float(g[5]), float(g[6]))
+        for (model, size) in dict.fromkeys((k[0], k[1]) for k in found):
+            cpu, dml = found.get((model, size, "cpu")), found.get((model, size, "dml"))
+            if cpu and dml:
+                rows.append([model, size, f"{cpu[0]:.1f} / {cpu[1]:.1f} ms", f"{dml[0]:.1f} / {dml[1]:.1f} ms",
+                             f"{cpu[0] / dml[0]:.0f}×"])
+    bench_table = table(["Model", "Input", "CPU p50 / p95", "DirectML p50 / p95", "Speed-up"], rows) if rows else \
+        "_bench.log missing_"
+    seq_rows = []
+    for seq in SEQUENCES:
+        sp, net = data.get((seq, "odo_sp")), data.get((seq, "odo_sp_net"))
+        if not sp or not net:
+            continue
+        lat_sp, lat_net = sp["latency_ms"], net["latency_ms"]
+        seq_rows.append([SEQ_LABEL[seq], f"{lat_sp['extract_inference']['p50']:.1f} / {lat_sp['extract_inference']['p95']:.1f} ms",
+                         f"{lat_net['depth_inference']['p50']:.1f} / {lat_net['depth_inference']['p95']:.1f} ms"])
+    seq_table = table(["Sequence", "SuperPoint inference p50 / p95", "Depth inference (518×392) p50 / p95"], seq_rows)
+    return bench_table, seq_table
+
+
+def ablation_table(data, full, rows_spec, metric):
+    header = ["Configuration"] + [SEQ_LABEL[s] for s in SEQUENCES] + ["Mean", "Change vs full"]
+    key = "ate_sim3_m" if metric == "sim3" else "ate_m"
+    full_vals = [100 * data[(s, full)]["final"][key] if (s, full) in data else None for s in SEQUENCES]
+    rows = []
+    for label, cfg in rows_spec:
+        vals = [100 * data[(s, cfg)]["final"][key] if (s, cfg) in data else None for s in SEQUENCES]
+        ratios = [v / f for v, f in zip(vals, full_vals) if v is not None and f]
+        change = "–" if cfg == full or not ratios else f"{100 * (math.prod(ratios) ** (1 / len(ratios)) - 1):+.0f}%"
+        rows.append([label] + [fmt(v) for v in vals] + [fmt(mean(vals)), change])
+    return table(header, rows)
+
+
+def map_table(data):
+    header = ["Sequence", "System", "Map", "Points", "Mean error", "p90 error", "> 5 cm", "Completeness (5 cm)"]
+    rows = []
+    for seq in SEQUENCES:
+        for cfg, system in [("slam_sp_edge", "RGB-D (SE(3))"), ("slam_sp_net", "RGB-only (Sim(3))")]:
+            m = data.get((seq, cfg))
+            if not m or "map" not in m:
+                continue
+            for key, label in [("raw", "no filtering"), ("voxel", "1 cm voxel grid"), ("filtered", "voxel + outlier removal")]:
+                v = m["map"][key]
+                rows.append([SEQ_LABEL[seq], system, label, f"{v['points']:,.0f}", f"{100 * v['accuracy_mean_m']:.2f} cm",
+                             f"{100 * v['accuracy_p90_m']:.2f} cm", f"{100 * v['outliers_over_5cm']:.2f}%",
+                             f"{100 * v['completeness_5cm']:.1f}%"])
+    return table(header, rows)
+
+
+def loop_table(data):
+    header = ["Configuration"] + [SEQ_LABEL[s] for s in SEQUENCES]
+    rows = []
+    for cfg in ["slam_sp_edge", "slam_orb_edge", "slam_sp", "slam_sp_net", "slam_orb_net"]:
+        cells = []
+        for seq in SEQUENCES:
+            m = data.get((seq, cfg))
+            if not m:
+                cells.append("–")
+                continue
+            lc = m.get("loop_check")
+            if not lc:
+                cells.append(f"{m['loops']:.0f}")
+            else:
+                cells.append(f"{m['loops']:.0f} ({lc['over_10cm']:.0f} > 10 cm; max {100 * lc['trans_max_m']:.1f} cm, "
+                             f"{lc['rot_max_deg']:.1f}°)")
+        rows.append([CONFIGS[cfg][0]] + cells)
+    return table(header, rows)
+
+
+def style(ax):
+    ax.set_facecolor(SURFACE)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    for side in ("left", "bottom"):
+        ax.spines[side].set_color(GRID)
+    ax.tick_params(colors=TEXT2, labelsize=9)
+    ax.yaxis.grid(True, color=GRID, linewidth=0.8)
+    ax.set_axisbelow(True)
+
+
+def figure_ablation(data, path):
+    panels = [
+        ("RGB-D (Kinect depth): ATE SE(3), cm", "ate_m",
+         [("Odometry", "odo_sp_edge"), ("+ local BA", "ba_sp_edge"), ("+ loop closure (full)", "slam_sp_edge"),
+          ("Full, ORB features", "slam_orb_edge")]),
+        ("RGB only (network depth): ATE Sim(3), cm", "ate_sim3_m",
+         [("Odometry", "odo_sp_net"), ("+ local BA", "ba_sp_net"), ("+ loop closure (full)", "slam_sp_net"),
+          ("Full, ORB features", "slam_orb_net")]),
+    ]
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4.2), facecolor=SURFACE)
+    for ax, (title, key, series) in zip(axes, panels):
+        style(ax)
+        width = 0.8 / len(series)
+        for i, (name, cfg) in enumerate(series):
+            xs, ys = [], []
+            for j, seq in enumerate(SEQUENCES):
+                if (seq, cfg) in data:
+                    xs.append(j - 0.4 + width * (i + 0.5))
+                    ys.append(100 * data[(seq, cfg)]["final"][key])
+            ax.bar(xs, ys, width=width, color=SLOTS[i], edgecolor=SURFACE, linewidth=1.5, label=name)
+        ax.set_xticks(range(len(SEQUENCES)), [SEQ_LABEL[s] for s in SEQUENCES])
+        ax.set_title(title, color=TEXT, fontsize=10.5, loc="left")
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="upper center", ncol=4, frameon=False, fontsize=9, labelcolor=TEXT2,
+               bbox_to_anchor=(0.5, 1.0))
+    fig.tight_layout(rect=(0, 0, 1, 0.93))
+    fig.savefig(path, dpi=150, facecolor=SURFACE)
+    plt.close(fig)
+
+
+SHORT = {
+    "odo_orb": "ORB odo", "odo_orb_edge": "ORB+edge odo", "odo_sp": "SP odo", "odo_sp_edge": "SP+edge odo",
+    "slam_sp_edge": "SP+edge full", "slam_orb_edge": "ORB+edge full", "ba_sp_edge": "SP+edge BA",
+    "slam_sp": "SP full", "odo_orb_net": "ORB+net odo", "odo_sp_net": "SP+net odo", "slam_sp_net": "SP+net full",
+    "slam_orb_net": "ORB+net full", "ba_sp_net": "SP+net BA",
+}
+# Points that land on top of each other in the scatter get their labels pushed apart.
+LABEL_OFFSET = {"ORB odo": (-6, 6, "right"), "ORB+edge odo": (-6, -12, "right"), "SP full": (-6, -12, "right")}
+
+
+def figure_latency_accuracy(data, path):
+    fig, ax = plt.subplots(figsize=(8.5, 5), facecolor=SURFACE)
+    style(ax)
+    ax.xaxis.grid(True, color=GRID, linewidth=0.8)
+    for group, (name, color) in {"kinect": ("Kinect depth (ATE SE(3))", SLOTS[0]),
+                                 "net": ("Network depth, RGB only (ATE Sim(3))", SLOTS[1])}.items():
+        xs, ys, labels = [], [], []
+        for cfg, (_, depth) in CONFIGS.items():
+            if depth != group:
+                continue
+            runs = [data[(s, cfg)] for s in SEQUENCES if (s, cfg) in data]
+            if len(runs) < len(SEQUENCES):
+                continue
+            xs.append(mean([processing_ms(m) for m in runs]))
+            ys.append(mean([ate_cm(m, cfg) for m in runs]))
+            labels.append(SHORT[cfg])
+        ax.scatter(xs, ys, s=64, color=color, edgecolor=SURFACE, linewidth=2, label=name, zorder=3)
+        for x, y, label in zip(xs, ys, labels):
+            dx, dy, ha = LABEL_OFFSET.get(label, (6, 4, "left"))
+            ax.annotate(label, (x, y), xytext=(dx, dy), textcoords="offset points", fontsize=8, color=TEXT2, ha=ha)
+    ax.set_xlabel("Processing time per frame, mean over sequences (ms, excludes disk load)", color=TEXT2, fontsize=9)
+    ax.set_ylabel("ATE, mean over 4 sequences (cm)", color=TEXT2, fontsize=9)
+    ax.set_ylim(bottom=0)
+    ax.set_xlim(left=0)
+    ax.legend(frameon=False, fontsize=9, labelcolor=TEXT2, loc="upper left")
+    fig.tight_layout()
+    fig.savefig(path, dpi=150, facecolor=SURFACE)
+    plt.close(fig)
+
+
+def figure_breakdown(data, path, seq="fr3_office"):
+    cfgs = ["odo_orb", "odo_sp", "slam_orb_edge", "slam_sp_edge", "odo_sp_net", "slam_sp_net"]
+    cfgs = [c for c in cfgs if (seq, c) in data]
+    stages = ["depth network", "features", "tracking", "backend", "map"]
+    fig, ax = plt.subplots(figsize=(8.5, 3.8), facecolor=SURFACE)
+    style(ax)
+    ax.yaxis.grid(False)
+    ax.xaxis.grid(True, color=GRID, linewidth=0.8)
+    lefts = [0.0] * len(cfgs)
+    for i, stage in enumerate(stages):
+        widths = [stage_ms(data[(seq, c)])[stage] for c in cfgs]
+        ax.barh(range(len(cfgs)), widths, left=lefts, height=0.6, color=SLOTS[i], edgecolor=SURFACE, linewidth=1.5,
+                label=stage)
+        lefts = [a + b for a, b in zip(lefts, widths)]
+    for y, total in enumerate(lefts):
+        ax.annotate(f"{total:.0f} ms", (total, y), xytext=(4, 0), textcoords="offset points", va="center", fontsize=8,
+                    color=TEXT2)
+    ax.set_yticks(range(len(cfgs)), [SHORT[c] for c in cfgs])
+    ax.invert_yaxis()
+    ax.set_xlabel(f"Mean time per frame on {SEQ_LABEL[seq]} (ms; backend and map amortized over all frames)",
+                  color=TEXT2, fontsize=9)
+    ax.legend(frameon=False, fontsize=9, labelcolor=TEXT2, ncol=5, loc="upper center", bbox_to_anchor=(0.5, 1.15))
+    fig.tight_layout()
+    fig.savefig(path, dpi=150, facecolor=SURFACE)
+    plt.close(fig)
+
+
+def main():
+    data = load()
+    FIGURES.mkdir(parents=True, exist_ok=True)
+    figure_ablation(data, FIGURES / "ablation_ate.png")
+    figure_latency_accuracy(data, FIGURES / "latency_vs_accuracy.png")
+    figure_breakdown(data, FIGURES / "latency_breakdown.png")
+
+    frames = {s: int(data[(s, "odo_orb")]["frames"]) for s in SEQUENCES if (s, "odo_orb") in data}
+    bench_table, seq_table = exp3_tables(data)
+    rgbd_rows = [("Full RGB-D (SuperPoint + edge filter, BA + loops)", "slam_sp_edge"),
+                 ("− learned features (ORB)", "slam_orb_edge"),
+                 ("− loop closure (BA only)", "ba_sp_edge"),
+                 ("− backend (odometry only)", "odo_sp_edge"),
+                 ("− depth-edge filter", "slam_sp")]
+    rgb_rows = [("Full RGB-only (SuperPoint + network depth, BA + loops)", "slam_sp_net"),
+                ("− learned features (ORB)", "slam_orb_net"),
+                ("− loop closure (BA only)", "ba_sp_net"),
+                ("− backend (odometry only)", "odo_sp_net"),
+                ("− neural depth (Kinect depth instead)", "slam_sp")]
+    generated = f"""{BEGIN}
+_Generated by `scripts/make_report.py` from `results/phase7/` ({len(data)} runs). Frames per sequence:
+{", ".join(f"{SEQ_LABEL[s]} {n}" for s, n in frames.items())}._
+
+### Results table (ATE RMSE in cm, one run per cell)
+SE(3) alignment for Kinect-depth runs, Sim(3) for network-depth runs (their
+metric scale is wrong; Experiment 2). "ms / frame" is the mean sequential
+processing time without disk loading, averaged over the sequences.
+
+{main_table(data)}
+
+![ATE by configuration and sequence](figures/ablation_ate.png)
+
+![Latency vs accuracy](figures/latency_vs_accuracy.png)
+
+![Per-stage latency](figures/latency_breakdown.png)
+
+### Experiment 1 / 1b: ORB vs SuperPoint, depth-edge filter (Kinect depth, odometry)
+{exp1_table(data)}
+
+### Experiment 2: Network depth vs Kinect (Depth Anything V2-S metric indoor, 518×392)
+Depth scores are the mean over all frames of each sequence; "scaled" is after
+one median scale factor per frame. The ATE columns are RGB-only odometry.
+
+{exp2_table(data)}
+
+### Experiment 3: CPU vs DirectML inference
+`neuroslam_bench` (50 iterations on the first fr1/desk frame; the inputs are fixed-size, so the numbers
+do not depend on the sequence):
+
+{bench_table}
+
+GPU inference inside the full runs, per sequence (from the odometry runs):
+
+{seq_table}
+
+### Ablations: RGB-D system (ATE SE(3), cm)
+"Change vs full" is the geometric mean over sequences of ATE / ATE(full) − 1.
+
+{ablation_table(data, "slam_sp_edge", rgbd_rows, "se3")}
+
+### Ablations: RGB-only system (ATE Sim(3), cm)
+{ablation_table(data, "slam_sp_net", rgb_rows, "sim3")}
+
+### Ablation: point-cloud filtering (map vs ground-truth reference)
+Reference: the same keyframes placed with ground-truth poses and back-projected
+with Kinect depth (stride 4, ≤ 4 m), 1 cm voxel grid. Maps are aligned with the
+trajectory's ATE alignment. Error = distance from each map point to the nearest
+reference point; completeness = share of reference points within 5 cm of the map.
+The unfiltered mean is weighted by point density (surfaces seen by many keyframes
+count many times), so compare the two filtered rows with each other.
+
+{map_table(data)}
+
+### Loop closures (accepted loops; edges checked against ground truth)
+Each accepted loop's relative pose is compared with the ground-truth relative pose.
+For network depth the translation is in the network's own scale (final Sim(3)
+scale 0.56–0.80), so its error mixes scale with registration error; the rotation
+error does not depend on scale.
+
+{loop_table(data)}
+{END}"""
+
+    text = DOC.read_text(encoding="utf-8") if DOC.exists() else f"# NeuroSLAM Experiments\n\n{BEGIN}\n{END}\n"
+    start, end = text.index(BEGIN), text.index(END) + len(END)
+    DOC.write_text(text[:start] + generated + text[end:], encoding="utf-8")
+    print(f"{DOC.relative_to(ROOT)}: {len(data)} runs; figures in {FIGURES.relative_to(ROOT)}")
+
+
+if __name__ == "__main__":
+    main()

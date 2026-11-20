@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -23,10 +24,21 @@ struct PipelineStages {
   std::function<void(const RgbdFrame&, const Features&, const TrackResult&)> keyframe;
 };
 
+/// Live counters, updated while the pipeline runs (for a GUI or a monitor).
+struct PipelineCounters {
+  std::atomic<std::size_t> captured{0};
+  std::atomic<std::size_t> dropped{0};
+  std::atomic<std::size_t> tracked{0};
+};
+
 struct PipelineConfig {
   std::size_t capture_capacity = 2;     // drop-oldest: overload drops frames here
   std::size_t perception_capacity = 2;  // blocking: back-pressure to the capture queue
   std::size_t keyframe_capacity = 64;   // blocking: keyframes are never dropped
+  // false: the capture queue blocks too, so every frame is processed and the
+  // result equals the sequential app (evaluation mode; the source slows down).
+  bool drop_frames = true;
+  PipelineCounters* counters = nullptr;  // optional, owned by the caller
 };
 
 struct QueueStats {

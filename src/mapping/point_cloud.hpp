@@ -37,6 +37,10 @@ PointCloud voxelDownsample(const PointCloud& cloud, double voxel_size_m);
 /// mean + std_mul * stddev taken over the whole cloud.
 PointCloud removeStatisticalOutliers(const PointCloud& cloud, int k = 16, double std_mul = 2.0);
 
+/// For each point of `query`, the distance (m) to its nearest point in
+/// `reference` (kd-tree). Empty `reference` throws std::invalid_argument.
+std::vector<float> nearestDistances(const PointCloud& query, const PointCloud& reference);
+
 /// Binary little-endian PLY (x y z float, red green blue uchar). `out` must be
 /// opened in binary mode.
 void writePly(std::ostream& out, const PointCloud& cloud);

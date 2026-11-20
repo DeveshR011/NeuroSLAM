@@ -15,6 +15,10 @@
 //     --ba-window N      keyframes in local BA, 0 = off          (default 8)
 //     --no-loops         backend without loop closure
 //     --vocab FILE       BoW vocabulary (default <models>/vocab_<features>.bin)
+//     --metrics FILE     write every result below as JSON
+//     --map-eval         score the keyframe map against a reference cloud built
+//                        from ground-truth poses and Kinect depth (raw, voxel
+//                        grid, voxel grid + outlier removal)
 //
 // With --depth neural the network's depth replaces the Kinect depth everywhere
 // (tracking and mapping), i.e. an RGB-only run. The sensor depth is then used
@@ -22,6 +26,7 @@
 // are printed (for --slam: odometry alone and with the backend). Per-stage
 // latency is always printed.
 
+#include <algorithm>
 #include <cstdio>
 #include <exception>
 #include <filesystem>
@@ -38,6 +43,7 @@
 #include "core/latency.hpp"
 #include "depth/neural_depth.hpp"
 #include "eval/depth_metrics.hpp"
+#include "eval/metrics.hpp"
 #include "features/orb.hpp"
 #include "features/superpoint.hpp"
 #include "io/tum_dataset.hpp"
@@ -68,6 +74,8 @@ struct Options {
   bool slam = false;
   int ba_window = 8;
   bool loops = true;
+  fs::path metrics;
+  bool map_eval = false;
 };
 
 Options parseArgs(int argc, char** argv) {
@@ -93,6 +101,8 @@ Options parseArgs(int argc, char** argv) {
     else if (arg == "--ba-window") o.ba_window = std::stoi(value());
     else if (arg == "--no-loops") o.loops = false;
     else if (arg == "--vocab") o.vocabulary = value();
+    else if (arg == "--metrics") o.metrics = value();
+    else if (arg == "--map-eval") o.map_eval = true;
     else throw std::invalid_argument("unknown option " + arg);
   }
   if (o.features != "orb" && o.features != "superpoint") throw std::invalid_argument("--features: orb | superpoint");
@@ -122,10 +132,54 @@ struct DepthScore {
     std::printf("  %-14s AbsRel %.4f   RMSE %.4f m   d<1.25 %.3f   scale %.3f\n", label, abs_rel / frames,
                 rmse / frames, delta1 / frames, scale / frames);
   }
+  app::JsonObject json() const {
+    app::JsonObject j;
+    j.add("abs_rel", abs_rel / frames).add("rmse_m", rmse / frames).add("delta1", delta1 / frames);
+    return j.add("scale", scale / frames);
+  }
 };
+
+/// Distances from one cloud to another: accuracy of a map against a reference
+/// (map -> reference) and completeness (reference -> map).
+app::JsonObject scoreMap(const char* label, const PointCloud& map, const PointCloud& reference) {
+  constexpr float kInlierM = 0.05f;
+  std::vector<float> accuracy = nearestDistances(map, reference);
+  const std::vector<float> completeness = nearestDistances(reference, map);
+  double mean = 0.0;
+  for (const float d : accuracy) mean += d;
+  mean /= static_cast<double>(accuracy.size());
+  const auto over = std::count_if(accuracy.begin(), accuracy.end(), [](float d) { return d > kInlierM; });
+  const auto covered = std::count_if(completeness.begin(), completeness.end(), [](float d) { return d <= kInlierM; });
+  std::sort(accuracy.begin(), accuracy.end());
+  const double median = accuracy[accuracy.size() / 2];
+  const double p90 = accuracy[accuracy.size() * 9 / 10];
+  const double outlier_share = static_cast<double>(over) / static_cast<double>(accuracy.size());
+  const double completeness_share = static_cast<double>(covered) / static_cast<double>(completeness.size());
+  std::printf("  %-22s %9zu pts   accuracy mean %.2f cm, median %.2f cm, p90 %.2f cm, >5 cm %.2f%%   "
+              "completeness(5 cm) %.1f%%\n",
+              label, map.size(), mean * 100, median * 100, p90 * 100, outlier_share * 100, completeness_share * 100);
+  app::JsonObject j;
+  j.add("points", static_cast<double>(map.size())).add("accuracy_mean_m", mean).add("accuracy_median_m", median);
+  j.add("accuracy_p90_m", p90).add("outliers_over_5cm", outlier_share).add("completeness_5cm", completeness_share);
+  return j;
+}
+
+/// p_gt = scale * R * p + t, the ATE alignment applied to a map.
+PointCloud alignCloud(const PointCloud& cloud, const AteResult& alignment) {
+  PointCloud out = cloud;
+  const Eigen::Matrix3f sR = (alignment.scale * alignment.T_gt_est.linear()).cast<float>();
+  const Eigen::Vector3f t = alignment.T_gt_est.translation().cast<float>();
+  for (ColoredPoint& p : out) {
+    const Eigen::Vector3f q = sR * Eigen::Vector3f(p.x, p.y, p.z) + t;
+    p.x = q.x(), p.y = q.y(), p.z = q.z();
+  }
+  return out;
+}
 
 int run(const Options& opt) {
   const TumSequence sequence = openTumSequence(opt.sequence);
+  const auto groundtruth = app::loadGroundtruth(opt.sequence);
+  if (opt.map_eval && !groundtruth) throw std::invalid_argument("--map-eval needs groundtruth.txt");
   std::printf("Sequence  %s  (%zu rgb-d frames)\n", opt.sequence.filename().string().c_str(), sequence.frames.size());
   std::printf("Config    features=%s depth=%s device=%s tracking=%s depth-edge=%.3f backend=%s\n",
               opt.features.c_str(), opt.depth.c_str(), deviceName(opt.device),
@@ -181,6 +235,8 @@ int run(const Options& opt) {
   };
   std::vector<Tracked> tracked;
   app::KeyframeClouds clouds;
+  PointCloud reference_raw;  // --map-eval: keyframes placed with ground truth, Kinect depth
+  const bool build_map = !opt.map.empty() || opt.map_eval;
   std::size_t lost = 0, keyframes = 0;
   double correspondences = 0.0, inliers = 0.0;
 
@@ -198,6 +254,7 @@ int run(const Options& opt) {
     RgbdFrame frame;
     timed(load_ms, [&] { frame = loadFrame(sequence, i); });
 
+    const cv::Mat sensor_depth = frame.depth;
     if (depth_net) {
       cv::Mat predicted;
       timed(depth_ms, [&] { predicted = depth_net->predict(frame.color); });
@@ -222,8 +279,14 @@ int run(const Options& opt) {
               {frame.id, frame.timestamp, features, frame.depth, result.reference_id, result.T_ref_cam});
         });
       }
-      if (!opt.map.empty()) {
+      if (build_map) {
         timed(map_ms, [&] { clouds.add(frame.id, frame.color, frame.depth, sequence.camera, result.T_world_cam); });
+      }
+      if (opt.map_eval) {
+        if (const auto T_gt = app::groundtruthPoseAt(*groundtruth, frame.timestamp)) {
+          const PointCloud ref = cloudFromRgbd(frame.color, sensor_depth, sequence.camera, *T_gt);
+          reference_raw.insert(reference_raw.end(), ref.begin(), ref.end());
+        }
       }
     }
     total_ms.add(frame_ms);
@@ -281,17 +344,80 @@ int run(const Options& opt) {
     depth_aligned.print("median-scaled");
   }
 
-  if (!opt.map.empty()) app::finishMap(opt.map, clouds.assemble(backend ? &*backend : nullptr), kMapVoxelM);
+  app::JsonObject metrics;
+  metrics.add("sequence", opt.sequence.filename().string()).add("features", opt.features).add("depth", opt.depth);
+  metrics.add("device", deviceName(opt.device)).add("depth_edge", opt.depth_edge);
+  metrics.add("tracking", opt.frame_to_frame ? "frame-to-frame" : "keyframe");
+  metrics.add("backend", !opt.slam ? "off" : opt.loops ? "ba+loops" : "ba");
+  metrics.add("frames", n).add("lost", static_cast<double>(lost)).add("keyframes", static_cast<double>(keyframes));
+  metrics.add("correspondences", correspondences / n).add("inliers", inliers / n);
+  metrics.add("loops", backend ? static_cast<double>(backend->loopClosures().size()) : 0.0);
+  metrics.add("fps", n / wall_s);
+  app::JsonObject latency;
+  latency.add("load", app::latencyJson(load_ms)).add("depth", app::latencyJson(depth_ms));
+  latency.add("depth_inference", app::latencyJson(depth_split.inf)).add("extract", app::latencyJson(extract_ms));
+  latency.add("extract_inference", app::latencyJson(feature_split.inf)).add("track", app::latencyJson(track_ms));
+  latency.add("backend_per_kf", app::latencyJson(backend_ms)).add("map_per_kf", app::latencyJson(map_ms));
+  latency.add("total", app::latencyJson(total_ms));
+  if (backend) {
+    latency.add("bundle_adjustment", app::latencyJson(backend->timing().bundle_adjustment_ms));
+    latency.add("loop_detection", app::latencyJson(backend->timing().loop_detection_ms));
+    latency.add("pose_graph", app::latencyJson(backend->timing().pose_graph_ms));
+  }
+  metrics.add("latency_ms", latency);
+  if (depth_net) metrics.add("depth_raw", depth_raw.json()).add("depth_scaled", depth_aligned.json());
 
-  if (const auto groundtruth = app::loadGroundtruth(opt.sequence)) {
+  if (groundtruth) {
     if (backend) {
       app::printAccuracy("odometry only", odometry_trajectory, *groundtruth);
       app::printAccuracy(opt.loops ? "with backend (BA + loop closure)" : "with backend (BA)", final_trajectory,
                          *groundtruth);
       app::printLoopCheck(backend->loopClosures(), timestamp_of, *groundtruth);
+      if (const auto loops = app::checkLoops(backend->loopClosures(), timestamp_of, *groundtruth)) {
+        app::JsonObject j;
+        j.add("checked", static_cast<double>(loops->checked)).add("trans_median_m", loops->trans_median_m);
+        j.add("trans_max_m", loops->trans_max_m).add("rot_max_deg", loops->rot_max_deg);
+        metrics.add("loop_check", j.add("over_10cm", static_cast<double>(loops->over_10cm)));
+      }
     } else {
       app::printAccuracy("odometry", final_trajectory, *groundtruth);
     }
+    metrics.add("odometry", app::accuracyJson(odometry_trajectory, *groundtruth));
+    metrics.add("final", app::accuracyJson(final_trajectory, *groundtruth));
+  }
+
+  if (build_map) {
+    const Stopwatch t;
+    const PointCloud raw = clouds.assemble(backend ? &*backend : nullptr);
+    const PointCloud voxelized = voxelDownsample(raw, kMapVoxelM);
+    const PointCloud filtered = removeStatisticalOutliers(voxelized);
+    std::printf("Map       %zu raw points -> %zu after %.0f cm voxel grid -> %zu after outlier removal (%.0f ms)\n",
+                raw.size(), voxelized.size(), kMapVoxelM * 100, filtered.size(), t.elapsedMs());
+    if (!opt.map.empty()) {
+      app::writeMap(opt.map, filtered);
+      std::printf("Map written to %s\n", opt.map.string().c_str());
+    }
+    if (opt.map_eval) {
+      // Network depth has no reliable metric scale, so its map is aligned with Sim(3), as its ATE.
+      const bool sim3 = opt.depth == "neural";
+      const AteResult alignment = computeAte(final_trajectory, *groundtruth, 0.02, sim3);
+      const PointCloud reference = voxelDownsample(reference_raw, kMapVoxelM);
+      std::printf("Map vs reference (ground-truth poses + Kinect depth, %zu pts, %s alignment)\n", reference.size(),
+                  sim3 ? "Sim(3)" : "SE(3)");
+      app::JsonObject map_json;
+      map_json.add("alignment", sim3 ? "sim3" : "se3").add("reference_points", static_cast<double>(reference.size()));
+      map_json.add("raw", scoreMap("raw (no filtering)", alignCloud(raw, alignment), reference));
+      map_json.add("voxel", scoreMap("voxel grid", alignCloud(voxelized, alignment), reference));
+      map_json.add("filtered", scoreMap("voxel grid + outliers", alignCloud(filtered, alignment), reference));
+      metrics.add("map", map_json);
+    }
+  }
+
+  if (!opt.metrics.empty()) {
+    std::ofstream out_metrics(opt.metrics);
+    if (!out_metrics) throw std::runtime_error("cannot write " + opt.metrics.string());
+    out_metrics << metrics.str() << '\n';
+    std::printf("Metrics written to %s\n", opt.metrics.string().c_str());
   }
   return 0;
 }
@@ -305,7 +431,7 @@ int main(int argc, char** argv) {
     std::cerr << "error: " << e.what() << "\nusage: neuroslam_vo <tum_sequence_dir> [--out FILE] [--map FILE]"
               << " [--features orb|superpoint] [--depth sensor|neural] [--device cpu|dml] [--models DIR]"
               << " [--depth-height N] [--depth-edge R] [--frame-to-frame] [--slam] [--ba-window N] [--no-loops]"
-              << " [--vocab FILE]\n";
+              << " [--vocab FILE] [--metrics FILE] [--map-eval]\n";
     return 2;
   } catch (const std::exception& e) {
     std::cerr << "error: " << e.what() << '\n';

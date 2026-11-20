@@ -4,8 +4,11 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
+#include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <opencv2/core.hpp>
@@ -32,6 +35,44 @@ std::optional<Trajectory> loadGroundtruth(const std::filesystem::path& sequence_
 
 /// ATE (SE(3) and Sim(3) alignment) and RPE (1 s) under a label.
 void printAccuracy(const char* label, const Trajectory& estimate, const Trajectory& groundtruth);
+
+/// Minimal JSON object writer for metrics files: numbers, strings, objects.
+class JsonObject {
+ public:
+  JsonObject& add(const std::string& key, double value);  // NaN / inf -> null
+  JsonObject& add(const std::string& key, const std::string& value);
+  JsonObject& add(const std::string& key, const char* value) { return add(key, std::string(value)); }
+  JsonObject& add(const std::string& key, const JsonObject& value);
+  std::string str(int indent = 0) const;
+
+ private:
+  struct Entry {
+    std::string key;
+    std::string scalar;                         // serialized number or string
+    std::shared_ptr<const JsonObject> object;   // or a nested object
+  };
+  std::vector<Entry> entries_;
+};
+
+/// {mean, p50, p95, max, n} of a stage.
+JsonObject latencyJson(const LatencyStats& stats);
+
+/// ATE (SE(3) and Sim(3)) and RPE (1 s) as printed by printAccuracy.
+JsonObject accuracyJson(const Trajectory& estimate, const Trajectory& groundtruth);
+
+/// Each accepted loop closure's relative pose compared with ground truth.
+struct LoopCheck {
+  std::size_t checked = 0;
+  double trans_median_m = 0.0, trans_max_m = 0.0;
+  double rot_median_deg = 0.0, rot_max_deg = 0.0;
+  std::size_t over_10cm = 0;
+};
+std::optional<LoopCheck> checkLoops(const std::vector<LoopClosure>& loops,
+                                    const std::unordered_map<std::uint64_t, double>& timestamp_of,
+                                    const Trajectory& groundtruth);
+
+/// Ground-truth pose nearest in time to `t`, if within `max_dt`.
+std::optional<Pose> groundtruthPoseAt(const Trajectory& groundtruth, double t, double max_dt = 0.02);
 
 /// Compares each accepted loop closure's relative pose with ground truth, to
 /// show whether any false loop got through.

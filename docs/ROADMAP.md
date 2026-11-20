@@ -11,12 +11,13 @@ Module names refer to [ARCHITECTURE.md](ARCHITECTURE.md).
 | 3 | Neural perception via ONNX | inference, depth, features (SuperPoint) | ✅ done (see scope notes) |
 | 4 | SLAM backend | backend | ✅ done (see scope notes) |
 | 5 | Concurrent runtime + live camera | runtime | ✅ done (RGB-D live camera untested) |
-| 6 | Qt6 Perception Studio | gui | planned |
-| 7 | Experiments + ablations report | — | planned |
+| 6 | Qt6 Perception Studio | apps/studio | ✅ done (webcam path untested in the GUI) |
+| 7 | Experiments + ablations report | scripts, eval | ✅ done (4 sequences, [EXPERIMENTS.md](EXPERIMENTS.md)) |
 
 **Setup for all results below:** TUM RGB-D `freiburg1_xyz` (792 associated
 frames; from Phase 4 also `freiburg3_long_office_household`, 2,488 frames
-with one large loop), factory calibration, ORB/SuperPoint capped at 1000 features,
+with one large loop; Phase 7 adds `freiburg1_desk`, 573 frames, and
+`freiburg2_xyz`, 3,615 frames), factory calibration, ORB/SuperPoint capped at 1000 features,
 ratio test 0.8, PnP-RANSAC 3 px / 200 iterations, one run per configuration.
 Hardware: laptop, Intel CPU, NVIDIA RTX 4050 Laptop (6 GB) via DirectML,
 ONNX Runtime 1.24.4. Release build. Latency is wall clock per frame.
@@ -24,7 +25,7 @@ ONNX Runtime 1.24.4. Release build. Latency is wall clock per frame.
 > **Run-to-run sensitivity.** Small input changes (grayscale conversion path,
 > GPU vs CPU float rounding in depth) moved ATE on this sequence by up to
 > ~0.7 cm. Differences below ~1 cm between single runs on one sequence are not
-> significant. Multi-sequence evaluation is a Phase 7 task.
+> significant. Phase 7 evaluates four sequences.
 
 ---
 
@@ -225,7 +226,7 @@ The backend cuts the scale-aligned error by 64%, but it cannot fix the metric sc
 - **Not done: the depth-scale variable for RGB-only runs.** Every constraint is in network-depth units, so one global scale cannot be observed from them. Estimating it needs an outside metric reference, such as an IMU, a known object size or a few frames of sensor depth.
 - **PCL/ICP was not needed.** PnP plus BA on depth-lifted features already reaches 2–3 cm (ADR-008 stands).
 - **Missing for long runs: keyframe culling and relocalization.** Memory grows with every keyframe, and a lost tracker does not recover.
-- Only one sequence with a large loop was tested. Multi-sequence numbers are a Phase 7 task.
+- Only one sequence with a large loop was tested here. Phase 7 adds three more: the full SuperPoint system reaches 1.13–2.11 cm on all four.
 
 ## Phase 5: Concurrent runtime and live input ✅
 - **`runtime` module.**
@@ -285,14 +286,95 @@ fr3/long_office_household replayed at 30 FPS with the backend on (BA + loop clos
 - **The webcam intrinsics are a guess** (about 67° field of view). Calibrate with a checkerboard for real use.
 - **Replay depends on the disk.** Dataset replay decodes PNGs on the capture thread, so a disk stall delays frames. One 5 s run right after a build captured only 22 FPS; repeats ran at 29.9 FPS.
 
-## Phase 6: Qt6 Perception Studio
-- Panels: camera feed, depth view, feature matches, 3D map + trajectory (OpenGL), telemetry (FPS, per-stage latency, CPU/GPU/memory).
-- Controls: start/pause/stop, dataset vs live, ORB vs SuperPoint, depth model switch, export PLY/PCD, save/load session.
+## Phase 6: Qt6 Perception Studio ✅
+`apps/studio` builds `neuroslam_studio` (Qt 6.8 Widgets + OpenGL), optional: it is skipped when Qt is not found.
+- **Engine.** `Session` has no Qt (ADR-015). It runs one Phase 5 pipeline on a worker thread, and its stages publish the latest frame, keyframe clouds, corrected keyframe poses, loop edges and rolling latencies. The GUI polls that state at 30 Hz.
+- **Panels.**
+  - Camera with keypoints (PnP inliers in green).
+  - Depth as a 0–5 m colormap, from the Kinect or the network.
+  - Keyframe | current image with the inlier matches joined.
+  - A 3D map (OpenGL 3.3): one GPU buffer per keyframe cloud, drawn with the keyframe's latest corrected pose, so loop closures visibly move whole clouds. The view also shows the corrected trajectory, ground truth, keyframe frustums, loop edges and the live camera. Orbit, pan, zoom and fit.
+  - Telemetry: capture and tracked FPS, frames, drops, lost frames, keyframes, loops; mean and p95 latency of capture, perception, tracking, keyframe and end-to-end over the last 300 frames, with a live plot; process CPU and RAM (Win32), GPU utilization (the "GPU Engine" performance counters, as in Task Manager) and video memory (DXGI).
+- **Controls.**
+  - Start, pause / resume and stop. Pause holds the source, and the replay schedule restarts on resume so missed frames do not arrive in a burst.
+  - TUM dataset or webcam (+ calibration file); ORB or SuperPoint; Kinect or network depth; DirectML or CPU; backend off / BA / BA + loops.
+  - "Process every frame": the capture queue blocks instead of dropping (evaluation mode), or real-time behaviour with drops. Replay at 30 FPS or as fast as frames load.
+  - Export the map as PLY or PCD (1 cm voxel grid, optional outlier removal) with the final keyframe poses. Save and load sessions as JSON (settings, results, trajectory).
+- **Scripting.** `--dataset --features --depth --backend --autorun --save-session --export-map --screenshot --quit-when-done` run a configuration without clicks; this is how the results below were produced.
+- **Runtime hooks added.** `PipelineConfig::drop_frames` and live `PipelineCounters`, `TumReplaySource::restartPacing()`, and `OdometryParams::record_matches` (inlier pairs for the match view). None of them changes the default behaviour.
 
-**Exit.** The GUI drives a full fr1 sequence run and shows the same ATE as the CLI.
+### Exit criterion: the GUI reproduces the CLI
+fr1/xyz, ORB + Kinect depth, BA + loop closure, "Process every frame", unpaced:
 
-## Phase 7: Experiments and ablations
-Re-run Experiments 1–3 across several TUM sequences (fr1/desk, fr2/xyz,
-fr3/office) with identical calibration, association and alignment; add the
-ablations (no learned features, no neural depth, no loop closure, no
-point-cloud filtering). Output: one results table + latency/accuracy plots.
+| Run | Odometry ATE | Backend ATE (Sim(3), scale) | RPE (1 s) | Keyframes | Loops |
+|---|---|---|---|---|---|
+| `neuroslam_vo --slam` (sequential CLI) | 3.42 cm | 1.40 cm (1.36 cm, 1.020) | 2.18 cm / 1.245° | 75 | 29 |
+| `neuroslam_studio` | 3.42 cm | 1.40 cm (1.36 cm, 1.020) | 2.18 cm / 1.245° | 75 | 29 |
+
+**Exit criterion met.** Every printed digit matches, because blocking capture
+makes the threaded run process the same frames in the same order. The run took
+22 s (36 FPS with the GUI drawing); end-to-end latency p50 11.3 ms, p95 16.2 ms.
+
+A second scripted run on fr3/office (ORB + Kinect, BA + loops, unpaced, 40 s) also matched the CLI:
+- odometry 16.96 cm, backend 2.86 cm, Sim(3) 2.32 cm (scale 1.008), RPE 1.29 cm / 0.55°, 31 loops;
+- 0 drops, end-to-end p50 12.4 ms, p95 19.3 ms;
+- the exported map has 1.10 M points after the voxel grid and outlier removal.
+
+![Perception Studio after the fr3/office run: camera with inliers, Kinect depth, keyframe matches, the corrected map with trajectory and ground truth, and telemetry](figures/studio.png)
+
+**Real-time mode, RGB only** (SuperPoint + network depth, BA + loops, replay at 30 FPS, drops allowed):
+792 frames captured, 422 tracked, 370 dropped (47%), 0 lost, 95 keyframes, 35
+loops. End-to-end p50 148 ms, p95 189 ms. ATE Sim(3) 1.85 cm (scale 0.668),
+SE(3) 9.46 cm. Process memory was 0.8 GB working set, video memory 1.1 GB (0.3 GB
+for ORB + Kinect).
+
+### Scope notes
+- **Webcam input is wired but untested in the GUI.** It uses the same `CameraSource` as `neuroslam_run`; the camera was not opened again for this phase.
+- **Pause, resume and stop** are covered by engine tests (`StudioSession.*`) rather than by clicking.
+- **The live pose is corrected as the backend works**, but the map clouds come from keyframes only (stride 8 for display, stride 4 for export), as in Phase 2.
+
+## Phase 7: Experiments and ablations ✅
+Experiments 1–3 were rerun on four TUM sequences: fr1/xyz, fr1/desk, fr2/xyz and fr3/office. All four use the same calibration source, association and alignment, and the ablations were added. That is 13 configurations × 4 sequences = 52 runs of `neuroslam_vo --metrics`, plus `neuroslam_bench`, all through the protocol of ADR-016.
+- `scripts/run_experiments.py` runs the matrix and `scripts/make_report.py` writes the tables and plots.
+- **Full results, findings and caveats:** [EXPERIMENTS.md](EXPERIMENTS.md).
+
+**Tooling added.**
+- `neuroslam_vo --metrics FILE` writes every result as JSON: ATE (SE(3) and Sim(3)), RPE, per-stage latency, depth error, loop check and map scores.
+- `--map-eval` scores the map against a reference built from ground-truth poses and Kinect depth: nearest-neighbour accuracy and completeness at 5 cm, for the raw, voxelized and outlier-filtered maps.
+- `nearestDistances()` was added to `mapping`.
+
+### Exit criterion: one results table and latency/accuracy plots
+**Met.** [EXPERIMENTS.md](EXPERIMENTS.md) holds the results table (13 configurations × 4 sequences, with time per frame), the per-experiment and ablation tables, and three plots: ATE by configuration, latency vs accuracy, and per-stage latency.
+
+ATE RMSE in cm: SE(3) for Kinect depth, Sim(3) for network depth. "Change" is the geometric mean over sequences.
+
+| System | fr1/xyz | fr1/desk | fr2/xyz | fr3/office | Mean | Change | ms / frame |
+|---|---|---|---|---|---|---|---|
+| **Full RGB-D**: SuperPoint + Kinect, edge filter, BA + loops | 1.13 | 1.69 | 1.60 | 2.11 | 1.63 | – | 41 |
+| − learned features (ORB) | 1.41 | 2.45 | 1.43 | 3.21 | 2.13 | +26% | 21 |
+| − loop closure (BA only) | 2.04 | 6.64 | 1.55 | 4.83 | 3.76 | +99% | 37 |
+| − backend (odometry) | 3.11 | 8.07 | 1.71 | 10.93 | 5.96 | +193% | 21 |
+| − depth-edge filter | 1.21 | 1.68 | 1.50 | 1.92 | 1.58 | −2% | 39 |
+| **Full RGB-only**: SuperPoint + network depth, BA + loops (Sim(3)) | 1.72 | 7.27 | 4.33 | 21.15 | 8.62 | – | 90 |
+| − learned features (ORB) | 2.35 | 12.20 | 3.39 | 17.02 | 8.74 | +9% | 67 |
+| − loop closure (BA only) | 2.57 | 10.44 | 4.24 | 54.07 | 17.83 | +52% | 85 |
+| − neural depth (Kinect depth instead) | 1.21 | 1.60 | 0.60 | 1.91 | 1.33 | −79% | 39 |
+
+Point-cloud filtering (RGB-D maps vs the ground-truth reference):
+- A 1 cm voxel grid shrinks maps 3–5× at unchanged completeness.
+- Outlier removal then cuts points more than 5 cm off by 50–96% and lowers the mean error by about 7%, at a cost of 2–3 points of completeness.
+- The filtered maps are 0.86–1.38 cm from the reference on average, with 93–98% completeness.
+
+**Findings** (details in EXPERIMENTS.md):
+1. **Loop closure is the largest single contributor** (+99% ATE without it). No RGB-D loop was wrong by more than 4.8 cm or 3°, including on the three sequences the vocabulary was not trained on.
+2. **SuperPoint pays off only with the backend.** As odometry it loses to ORB on both fr1 sequences.
+3. **The Phase 3 depth-edge filter does not generalize.** It fixed a scale problem specific to fr1/xyz and is neutral or slightly harmful elsewhere.
+4. **Network depth dominates the RGB-only error.** It reads 1.2–1.6× too far, and the factor drifts within a sequence.
+5. **The fr2/xyz Kinect depth reads about 3.5% too far.** All Kinect configurations have Sim(3) scale 0.96 there.
+6. **Time per frame (sequential):** full RGB-D 41 ms (24 FPS), ORB RGB-D 21 ms, and RGB-only 90 ms, of which the depth network takes about 39 ms. DirectML is 25–30× faster than the CPU.
+
+### Scope notes
+- **One run per cell.** Single sub-centimetre differences are not significant (see the run-to-run note at the top); the findings rest on large or cross-sequence effects.
+- **The map reference uses Kinect depth.** It shares the sensor's noise and the fr2 scale bias, so RGB-D map scores mostly measure pose quality.
+- **Timing is sequential** (`neuroslam_vo`), not the threaded runtime. Phases 5 and 6 cover threaded latency.
+- **Not covered:** outdoor data, other RGB-D sensors, and the fr2 depth-scale correction (one calibration for all sequences, by protocol).

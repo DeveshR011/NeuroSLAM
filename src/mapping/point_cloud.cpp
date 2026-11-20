@@ -106,6 +106,21 @@ PointCloud voxelDownsample(const PointCloud& cloud, double voxel_size_m) {
   return out;
 }
 
+std::vector<float> nearestDistances(const PointCloud& query, const PointCloud& reference) {
+  if (reference.empty()) throw std::invalid_argument("nearestDistances: empty reference cloud");
+  const CloudAdaptor adaptor{reference};
+  const KdTree tree(3, adaptor, nanoflann::KDTreeSingleIndexAdaptorParams(10));
+  std::vector<float> out(query.size());
+  for (std::size_t i = 0; i < query.size(); ++i) {
+    const std::array<float, 3> q{query[i].x, query[i].y, query[i].z};
+    std::uint32_t index = 0;
+    float sq_dist = 0.f;
+    (void)tree.knnSearch(q.data(), 1, &index, &sq_dist);
+    out[i] = std::sqrt(sq_dist);
+  }
+  return out;
+}
+
 PointCloud removeStatisticalOutliers(const PointCloud& cloud, int k, double std_mul) {
   if (k < 1) throw std::invalid_argument("removeStatisticalOutliers: k must be >= 1");
   if (cloud.size() <= static_cast<std::size_t>(k)) return cloud;

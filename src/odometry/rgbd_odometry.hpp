@@ -2,6 +2,8 @@
 
 #include <cstdint>
 #include <optional>
+#include <utility>
+#include <vector>
 
 #include "core/camera.hpp"
 #include "core/frame.hpp"
@@ -30,6 +32,9 @@ struct OdometryParams {
 
   PnpParams pnp;
 
+  // Fill TrackResult::inlier_matches (for display; costs a copy per frame).
+  bool record_matches = false;
+
   static OdometryParams frameToFrame() {
     OdometryParams p;
     p.keyframe_translation_m = 0.0;
@@ -57,6 +62,9 @@ struct TrackResult {
   // the reference is the frame itself.
   std::uint64_t reference_id = 0;
   Pose T_ref_cam = Pose::Identity();
+
+  // PnP inliers as (keyframe pixel, current pixel), if OdometryParams::record_matches.
+  std::vector<std::pair<cv::Point2f, cv::Point2f>> inlier_matches;
 };
 
 /// Keyframe-based RGB-D visual odometry. Keypoints of the current keyframe are

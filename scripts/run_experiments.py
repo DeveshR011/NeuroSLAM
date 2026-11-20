@@ -1,0 +1,106 @@
+"""Phase 7 experiment matrix: every configuration on every TUM sequence.
+
+Runs neuroslam_vo (sequential, the reference for accuracy) once per
+sequence x configuration and keeps its log, trajectory and metrics JSON under
+results/phase7/<sequence>/<config>.*. Existing metrics files are skipped, so
+an interrupted run can be resumed. Finally runs neuroslam_bench once
+(Experiment 3, CPU vs DirectML inference).
+
+    python scripts/run_experiments.py [--only fr1_xyz,fr2_xyz] [--configs odo_orb,...]
+
+Then: python scripts/make_report.py
+"""
+
+import argparse
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+SEQUENCES = {
+    "fr1_xyz": "rgbd_dataset_freiburg1_xyz",
+    "fr1_desk": "rgbd_dataset_freiburg1_desk",
+    "fr2_xyz": "rgbd_dataset_freiburg2_xyz",
+    "fr3_office": "rgbd_dataset_freiburg3_long_office_household",
+}
+
+SP = ["--features", "superpoint"]
+ORB = ["--features", "orb"]
+EDGE = ["--depth-edge", "0.02"]
+NET = ["--depth", "neural"]
+SLAM = ["--slam"]
+BA = ["--slam", "--no-loops"]
+
+# name -> neuroslam_vo options. Kinect-depth runs first (faster), then network depth.
+CONFIGS = {
+    # Experiment 1 / 1b: features and depth-edge filter, odometry only, Kinect depth.
+    "odo_orb": ORB,
+    "odo_orb_edge": ORB + EDGE,
+    "odo_sp": SP,
+    "odo_sp_edge": SP + EDGE,
+    # RGB-D SLAM: full system and single-factor ablations.
+    "slam_sp_edge": SP + EDGE + SLAM + ["--map-eval"],  # full RGB-D system
+    "slam_orb_edge": ORB + EDGE + SLAM,  # - learned features
+    "ba_sp_edge": SP + EDGE + BA,  # - loop closure
+    "slam_sp": SP + SLAM,  # - depth-edge filter (also: RGB-only full with Kinect depth)
+    # Experiment 2: network depth replaces the Kinect (RGB only), odometry only.
+    "odo_orb_net": ORB + NET,
+    "odo_sp_net": SP + NET,
+    # RGB-only SLAM: full system and ablations.
+    "slam_sp_net": SP + NET + SLAM + ["--map-eval"],  # full RGB-only system
+    "slam_orb_net": ORB + NET + SLAM,  # - learned features
+    "ba_sp_net": SP + NET + BA,  # - loop closure
+}
+
+
+def run(cmd, log_path):
+    start = time.time()
+    with open(log_path, "w", encoding="utf-8") as log:
+        log.write("$ " + " ".join(str(c) for c in cmd) + "\n")
+        log.flush()
+        code = subprocess.call([str(c) for c in cmd], stdout=log, stderr=subprocess.STDOUT, cwd=ROOT)
+    return code, time.time() - start
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--bin", default=ROOT / "build/msvc/apps/Release", type=Path)
+    parser.add_argument("--data", default=ROOT / "data", type=Path)
+    parser.add_argument("--out", default=ROOT / "results/phase7", type=Path)
+    parser.add_argument("--only", help="comma-separated sequence keys")
+    parser.add_argument("--configs", help="comma-separated configuration names")
+    parser.add_argument("--no-bench", action="store_true")
+    args = parser.parse_args()
+
+    sequences = args.only.split(",") if args.only else list(SEQUENCES)
+    configs = args.configs.split(",") if args.configs else list(CONFIGS)
+    vo = args.bin / "neuroslam_vo.exe"
+    failures = 0
+    # Kinect-depth configurations on all sequences first, then network depth.
+    order = [c for c in configs if "net" not in c] + [c for c in configs if "net" in c]
+    for config in order:
+        for key in sequences:
+            out_dir = args.out / key
+            out_dir.mkdir(parents=True, exist_ok=True)
+            metrics = out_dir / f"{config}.json"
+            if metrics.exists():
+                continue
+            cmd = [vo, args.data / SEQUENCES[key], *CONFIGS[config], "--out", out_dir / f"{config}.txt",
+                   "--metrics", metrics]
+            code, seconds = run(cmd, out_dir / f"{config}.log")
+            status = "ok" if code == 0 else f"FAILED ({code})"
+            failures += code != 0
+            print(f"{key:11s} {config:14s} {seconds:7.1f} s  {status}", flush=True)
+
+    bench_log = args.out / "bench.log"
+    if not args.no_bench and not bench_log.exists():
+        code, seconds = run([args.bin / "neuroslam_bench.exe", args.data / SEQUENCES["fr1_desk"]], bench_log)
+        failures += code != 0
+        print(f"bench {seconds:.1f} s {'ok' if code == 0 else 'FAILED'}", flush=True)
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -13,7 +13,7 @@ interface is introduced only when runtime polymorphism is actually needed
 
 ```mermaid
 graph LR
-    subgraph Built[Built - Phases 1-5]
+    subgraph Built[Built - Phases 1-7]
         core[core<br/>camera, pose, frame,<br/>timestamps, latency]
         io[io<br/>TUM reader, calibration files,<br/>trajectory files]
         inference[inference<br/>ONNX Runtime CPU / DirectML]
@@ -25,9 +25,7 @@ graph LR
         backend[backend<br/>BoW loop closure, local BA,<br/>pose graph - Ceres]
         runtime[runtime<br/>threads, bounded queues,<br/>replay + webcam sources]
         apps[apps<br/>neuroslam_vo, neuroslam_run,<br/>neuroslam_vocab, neuroslam_bench]
-    end
-    subgraph Later[Planned - Phase 6]
-        gui[gui<br/>Qt6 Perception Studio]
+        gui[apps/studio<br/>Qt6 Perception Studio]
     end
     io --> core
     features --> core
@@ -39,11 +37,11 @@ graph LR
     backend --> odometry
     runtime --> io & odometry
     apps --> runtime & backend & depth & mapping & eval
-    gui -.-> runtime
+    gui --> runtime & backend & mapping & eval
 ```
 
 **Dependency rule:** arrows point toward `core`. Nothing depends on `apps`,
-`gui` or `runtime`. Algorithm modules never include Qt, never spawn threads,
+the studio or `runtime`. Algorithm modules never include Qt, never spawn threads,
 and never read files; `io` and `runtime` own those concerns. This keeps every
 algorithm testable with in-memory data.
 
@@ -58,8 +56,8 @@ algorithm testable with in-memory data.
 | 4. Visual odometry | `odometry` (keyframe-based) | 1, 2 |
 | 5. 3D reconstruction | `mapping` | 2 |
 | 6. SLAM backend | `backend` | 4 |
-| 7. Visualization | `gui` | 6 |
-| Evaluation (spec section 13) | `eval`, `apps/neuroslam_bench` | 1, 3 |
+| 7. Visualization | `apps/studio` (Qt6 Perception Studio) | 6 |
+| Evaluation (spec section 13) | `eval`, `apps/neuroslam_bench`, `scripts/run_experiments.py` | 1, 3, 7 |
 
 ## 2. Per-frame data flow (sequential)
 
@@ -111,6 +109,27 @@ Each stage is one thread and runs a caller-supplied function (ADR-014). If
 tracking falls behind, perception blocks, the capture queue fills, and the
 oldest captured frame is dropped. The source is never slowed down. End-to-end latency is
 measured from capture returning a frame to its pose being available.
+
+## 2c. Perception Studio (`neuroslam_studio`)
+
+```
+                 Session (no Qt; owns models, odometry, backend for one run)
+  worker thread ─► runPipeline(capture ─► perception ─► tracking ─► keyframe)
+                       │ pause/stop      │ timings       │ frame view    │ keyframe poses, loops,
+                       │ (cond. var)     │               │ (images,      │ camera-frame cloud
+                       ▼                 ▼               ▼  matches)     ▼
+                   ┌────────────── mutex-protected latest state ──────────────┐
+                   └──────────────────────────▲───────────────────────────────┘
+  GUI thread: QTimer 30 Hz ─ copy ────────────┘
+     image panels (camera + keypoints, depth colormap, keyframe|current matches)
+     MapView (QOpenGLWidget): one VBO per keyframe cloud, drawn with the keyframe's
+       latest corrected pose; trajectory = corrected reference pose · T_ref_cam
+     telemetry: pipeline counters, rolling stage latencies, CPU/RAM (Win32), GPU (PDH, DXGI)
+```
+
+The stages publish copies of small data and shared, never-written image
+buffers; the GUI only reads (ADR-015). "Process every frame" makes the capture
+queue block instead of drop, so a GUI run reproduces `neuroslam_vo` exactly.
 
 ## 3. Conventions (binding for all modules)
 
@@ -204,10 +223,28 @@ measured from capture returning a frame to its pose being available.
   - On Windows, `neuroslam_run` requests 1 ms timer resolution for the replay pacing.
 - **Why.** Per-stage profiling (ADR-005) showed one heavy stage (GPU perception) and one occasional heavy stage (the backend, ~0.1 s per keyframe). A linear pipeline with one thread each handles both, with no thread pool or task graph.
 
+### ADR-015: The studio polls a Qt-free session engine
+- **Decision.**
+  - `apps/studio/Session` owns one run: it builds the models, odometry and backend on a worker thread and runs the Phase 5 `runPipeline` with stages that also publish their results into a mutex-protected state (latest frame view, per-frame records, keyframe poses, keyframe clouds, rolling latencies).
+  - The GUI copies that state on a 30 Hz timer (map at 10 Hz). There are no Qt signals across threads.
+  - The map view keeps each keyframe's cloud in its camera frame in its own GPU buffer and draws it with the keyframe's latest pose, so a loop closure moves whole clouds without re-uploading points.
+  - The runtime gained only small hooks: an optional blocking capture queue (`PipelineConfig::drop_frames`), live counters, `TumReplaySource::restartPacing()` for pause, and `OdometryParams::record_matches` for the match view.
+- **Why.** The algorithms stay testable without Qt (ADR-002), and a slow GUI can never stall tracking: the stages hold the lock only to copy a few kilobytes. Polling at display rate also drops intermediate frames for free, which signals per frame would queue. Blocking capture is what lets the exit criterion (same ATE as the CLI) hold exactly rather than approximately.
+
+### ADR-016: Phase 7 protocol
+- **Decision.**
+  - Every configuration runs once per sequence through the sequential `neuroslam_vo` (one thread, deterministic), driven by `scripts/run_experiments.py`, with metrics written as JSON (`--metrics`).
+  - The headline accuracy is ATE RMSE after SE(3) alignment for Kinect depth and after Sim(3) alignment for network depth, whose metric scale is known to be wrong (ADR-010). Both are always recorded.
+  - Maps are scored against a reference cloud: the same keyframes placed with ground-truth poses and back-projected with Kinect depth (`--map-eval`). The map is aligned with the trajectory's ATE alignment, not with ICP, so pose error counts.
+  - Latency is the sequential per-frame time without disk loading; backend and map work are amortized over all frames.
+- **Why.** The sequential app removes scheduling noise from accuracy, and one protocol for every cell makes rows comparable across sequences. Scoring the map against ground-truth geometry turns "point-cloud filtering helps" into numbers (outlier share, completeness) instead of a visual impression.
+
 ## 5. Known limitations
 - No relocalization and no keyframe culling. A long tracking failure is unrecoverable, and memory grows with keyframes: about 0.1 MB each for ORB and 1.2 MB each for SuperPoint.
 - Camera intrinsics come from the TUM sequence name (`freiburg1/2/3`) or from an OpenCV calibration file (`--calib`). The bundled webcam file is an uncalibrated guess.
 - Live input is colour only (webcam + network depth). RGB-D cameras need their vendor SDK.
-- Depth Anything V2 metric-indoor overestimates TUM depth (median scale 0.667 on fr1/xyz, 0.788 on fr3 at 518×392), so RGB-only trajectories are too large by a similar factor. The backend cannot remove a global scale error (ROADMAP Phase 4).
-- SuperPoint + sensor depth shows a systematic trajectory scale of 0.86 (Sim(3)) that ORB does not. Most of it comes from keypoints on depth edges. `OdometryParams::depth_edge_threshold` (`--depth-edge`, off by default) removes them: at 0.02 the scale is 0.97 and ATE 3.11 cm. It is validated on fr1/xyz only; see ROADMAP Experiment 1b.
+- Depth Anything V2 metric-indoor overestimates TUM depth by 1.2–1.6×: median per-frame scale 0.63–0.85 across four sequences at 518×392. RGB-only trajectories are too large by a similar factor, and the factor drifts within a sequence. The backend cannot remove a global scale error (ROADMAP Phase 4), and RGB-only ATE is about 5× the RGB-D ATE (Phase 7).
+- SuperPoint + sensor depth odometry shows a trajectory scale of 0.86 (Sim(3)) on fr1/xyz, mostly from keypoints on depth edges. `--depth-edge 0.02` (`OdometryParams::depth_edge_threshold`, off by default) fixes that sequence (6.88 → 3.11 cm). Phase 7 showed that it does not generalize: it is neutral or slightly harmful on the other three sequences and makes no difference with the backend.
+- One depth factor (5000) is used for every TUM sequence. On fr2/xyz every Kinect-depth run has a Sim(3) scale of about 0.96, so that sensor appears to read about 3.5% too far; it is not corrected.
+- The loop-closure vocabularies are trained on fr1/xyz. They worked without wrong loops on three unseen TUM sequences, but no other environment has been tested.
 - ONNX Runtime packaging is Windows x64 only (DirectML).
