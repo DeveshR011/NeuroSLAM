@@ -3,7 +3,8 @@
 Phase 7 reruns Experiments 1–3 from the roadmap on four TUM RGB-D sequences and adds the
 ablations. There are 13 configurations × 4 sequences = 52 runs, plus a CPU vs GPU model benchmark.
 Everything below the generated marker is produced by `scripts/make_report.py` from the JSON files
-that `scripts/run_experiments.py` writes. The protocol is ADR-016 in
+that `scripts/run_experiments.py` writes. Those files and the benchmark log are committed in
+`results/phase7/`, so the report can be rebuilt without the datasets. The protocol is ADR-016 in
 [ARCHITECTURE.md](ARCHITECTURE.md).
 
 **Setup.**

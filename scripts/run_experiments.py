@@ -3,10 +3,11 @@
 Runs neuroslam_vo (sequential, the reference for accuracy) once per
 sequence x configuration and keeps its log, trajectory and metrics JSON under
 results/phase7/<sequence>/<config>.*. Existing metrics files are skipped, so
-an interrupted run can be resumed. Finally runs neuroslam_bench once
+an interrupted run can be resumed; the repository ships the published metrics,
+so pass --rerun to measure again. Finally runs neuroslam_bench once
 (Experiment 3, CPU vs DirectML inference).
 
-    python scripts/run_experiments.py [--only fr1_xyz,fr2_xyz] [--configs odo_orb,...]
+    python scripts/run_experiments.py [--rerun] [--only fr1_xyz,fr2_xyz] [--configs odo_orb,...]
 
 Then: python scripts/make_report.py
 """
@@ -72,6 +73,7 @@ def main():
     parser.add_argument("--only", help="comma-separated sequence keys")
     parser.add_argument("--configs", help="comma-separated configuration names")
     parser.add_argument("--no-bench", action="store_true")
+    parser.add_argument("--rerun", action="store_true", help="run again even when the metrics files exist")
     args = parser.parse_args()
 
     sequences = args.only.split(",") if args.only else list(SEQUENCES)
@@ -85,7 +87,7 @@ def main():
             out_dir = args.out / key
             out_dir.mkdir(parents=True, exist_ok=True)
             metrics = out_dir / f"{config}.json"
-            if metrics.exists():
+            if metrics.exists() and not args.rerun:
                 continue
             cmd = [vo, args.data / SEQUENCES[key], *CONFIGS[config], "--out", out_dir / f"{config}.txt",
                    "--metrics", metrics]
@@ -95,7 +97,7 @@ def main():
             print(f"{key:11s} {config:14s} {seconds:7.1f} s  {status}", flush=True)
 
     bench_log = args.out / "bench.log"
-    if not args.no_bench and not bench_log.exists():
+    if not args.no_bench and (args.rerun or not bench_log.exists()):
         code, seconds = run([args.bin / "neuroslam_bench.exe", args.data / SEQUENCES["fr1_desk"]], bench_log)
         failures += code != 0
         print(f"bench {seconds:.1f} s {'ok' if code == 0 else 'FAILED'}", flush=True)

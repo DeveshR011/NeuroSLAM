@@ -122,8 +122,9 @@ Perception Studio (GUI): pick a sequence or webcam, features, depth source and b
     --no-pacing --autorun --save-session results\run.json --export-map results\map.ply --screenshot results\run.png --quit-when-done
 ```
 
-Multi-sequence experiments (Phase 7): `python scripts/run_experiments.py`, then `python scripts/make_report.py`
-(writes `docs/EXPERIMENTS.md` and `docs/figures/`).
+Multi-sequence experiments (Phase 7): `python scripts/run_experiments.py --rerun`, then `python scripts/make_report.py`
+(writes `docs/EXPERIMENTS.md` and `docs/figures/`). The published metrics are committed in `results/phase7/`,
+so `make_report.py` also works on its own.
 
 `neuroslam_vo` options:
 - `--features orb|superpoint`, `--depth sensor|neural`, `--device cpu|dml`, `--models DIR`

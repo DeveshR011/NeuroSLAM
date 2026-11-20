@@ -1,0 +1,99 @@
+{
+  "sequence": "rgbd_dataset_freiburg1_xyz",
+  "features": "orb",
+  "depth": "sensor",
+  "device": "dml",
+  "depth_edge": 0.02,
+  "tracking": "keyframe",
+  "backend": "off",
+  "frames": 792,
+  "lost": 0,
+  "keyframes": 80,
+  "correspondences": 386.090909,
+  "inliers": 334.770202,
+  "loops": 0,
+  "fps": 40.7286382,
+  "latency_ms": {
+    "load": {
+      "mean": 13.134921,
+      "p50": 13.318,
+      "p95": 16.8637,
+      "max": 23.2319,
+      "n": 792
+    },
+    "depth": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "depth_inference": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "extract": {
+      "mean": 7.67346187,
+      "p50": 7.7542,
+      "p95": 9.9079,
+      "max": 12.5708,
+      "n": 792
+    },
+    "extract_inference": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "track": {
+      "mean": 3.43363157,
+      "p50": 3.4247,
+      "p95": 5.2526,
+      "max": 10.1637,
+      "n": 792
+    },
+    "backend_per_kf": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "map_per_kf": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "total": {
+      "mean": 24.2420144,
+      "p50": 24.9509,
+      "p95": 30.5409,
+      "max": 42.6773,
+      "n": 792
+    }
+  },
+  "odometry": {
+    "ate_m": 0.0392824683,
+    "ate_max_m": 0.0788837256,
+    "ate_sim3_m": 0.0390289169,
+    "sim3_scale": 0.976113239,
+    "rpe_trans_m": 0.0229578386,
+    "rpe_rot_deg": 1.35245994,
+    "pairs": 790
+  },
+  "final": {
+    "ate_m": 0.0392824683,
+    "ate_max_m": 0.0788837256,
+    "ate_sim3_m": 0.0390289169,
+    "sim3_scale": 0.976113239,
+    "rpe_trans_m": 0.0229578386,
+    "rpe_rot_deg": 1.35245994,
+    "pairs": 790
+  }
+}

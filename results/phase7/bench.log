@@ -1,0 +1,8 @@
+$ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk
+model        dev  input       pre p50   inf p50  inf p95  post p50   (ms; 50 iterations)
+superpoint   cpu   640x480       0.11    259.77   278.97      0.15
+depth-v2-s   cpu   518x392       9.29    845.65   884.30      0.56
+depth-v2-s   cpu   686x518      16.52   1331.36  1398.26      0.63
+superpoint   dml   640x480       0.06      8.57    10.08      0.10
+depth-v2-s   dml   518x392       3.64     33.76    35.24      0.41
+depth-v2-s   dml   686x518       6.42     94.11    94.94      0.38

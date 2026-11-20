@@ -1,7 +1,14 @@
 /build/
 /vcpkg_installed/
 /data/
-/results/
+/results/*
+# Phase 7 metrics are the input to scripts/make_report.py: keep the JSON and the benchmark log.
+!/results/phase7/
+/results/phase7/*
+!/results/phase7/*/
+!/results/phase7/bench.log
+/results/phase7/*/*
+!/results/phase7/*/*.json
 /third_party/
 /models/
 CMakeUserPresets.json
