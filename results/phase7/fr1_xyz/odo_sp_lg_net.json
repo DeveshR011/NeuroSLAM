@@ -1,0 +1,120 @@
+{
+  "sequence": "rgbd_dataset_freiburg1_xyz",
+  "features": "superpoint",
+  "depth": "neural",
+  "matcher": "lightglue",
+  "backend_matcher": "none",
+  "device": "dml",
+  "depth_edge": 0,
+  "tracking": "keyframe",
+  "backend": "off",
+  "frames": 792,
+  "lost": 0,
+  "keyframes": 98,
+  "correspondences": 660.695707,
+  "inliers": 526.315657,
+  "loops": 0,
+  "fps": 7.48343489,
+  "latency_ms": {
+    "load": {
+      "mean": 14.443773,
+      "p50": 13.7645,
+      "p95": 20.2624,
+      "max": 25.785,
+      "n": 792
+    },
+    "depth": {
+      "mean": 45.759146,
+      "p50": 45.074,
+      "p95": 51.8382,
+      "max": 57.0083,
+      "n": 792
+    },
+    "depth_inference": {
+      "mean": 40.9740761,
+      "p50": 40.4291,
+      "p95": 45.9845,
+      "max": 51.082,
+      "n": 792
+    },
+    "extract": {
+      "mean": 12.7860006,
+      "p50": 12.5709,
+      "p95": 15.9694,
+      "max": 35.5996,
+      "n": 792
+    },
+    "extract_inference": {
+      "mean": 12.4143285,
+      "p50": 12.2225,
+      "p95": 15.5625,
+      "max": 34.7892,
+      "n": 792
+    },
+    "track": {
+      "mean": 47.2433588,
+      "p50": 46.1892,
+      "p95": 56.1904,
+      "max": 70.2801,
+      "n": 792
+    },
+    "backend_per_kf": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "map_per_kf": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "total": {
+      "mean": 120.232278,
+      "p50": 118.2053,
+      "p95": 138.2451,
+      "max": 171.9886,
+      "n": 792
+    },
+    "match_inference": {
+      "mean": 43.540136,
+      "p50": 42.9843,
+      "p95": 48.4664,
+      "max": 54.3032,
+      "n": 791
+    }
+  },
+  "depth_raw": {
+    "abs_rel": 0.496780475,
+    "rmse_m": 0.605086715,
+    "delta1": 0.0498749788,
+    "scale": 1
+  },
+  "depth_scaled": {
+    "abs_rel": 0.0606342485,
+    "rmse_m": 0.156170011,
+    "delta1": 0.943365621,
+    "scale": 0.667030233
+  },
+  "odometry": {
+    "ate_m": 0.113483424,
+    "ate_max_m": 0.204576396,
+    "ate_sim3_m": 0.0335182115,
+    "sim3_scale": 0.628195017,
+    "rpe_trans_m": 0.146334999,
+    "rpe_rot_deg": 1.5686686,
+    "pairs": 790
+  },
+  "final": {
+    "ate_m": 0.113483424,
+    "ate_max_m": 0.204576396,
+    "ate_sim3_m": 0.0335182115,
+    "sim3_scale": 0.628195017,
+    "rpe_trans_m": 0.146334999,
+    "rpe_rot_deg": 1.5686686,
+    "pairs": 790
+  }
+}

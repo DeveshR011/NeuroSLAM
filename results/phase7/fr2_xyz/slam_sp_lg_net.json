@@ -1,0 +1,183 @@
+{
+  "sequence": "rgbd_dataset_freiburg2_xyz",
+  "features": "superpoint",
+  "depth": "neural",
+  "matcher": "lightglue",
+  "backend_matcher": "lightglue",
+  "device": "dml",
+  "depth_edge": 0,
+  "tracking": "keyframe",
+  "backend": "ba+loops",
+  "frames": 3615,
+  "lost": 0,
+  "keyframes": 87,
+  "correspondences": 627.431812,
+  "inliers": 519.35408,
+  "loops": 79,
+  "fps": 6.66645189,
+  "latency_ms": {
+    "load": {
+      "mean": 25.2396836,
+      "p50": 25.0032,
+      "p95": 36.5053,
+      "max": 59.9102,
+      "n": 3615
+    },
+    "depth": {
+      "mean": 42.8029125,
+      "p50": 42.3895,
+      "p95": 50.1755,
+      "max": 56.6088,
+      "n": 3615
+    },
+    "depth_inference": {
+      "mean": 38.0950079,
+      "p50": 37.6806,
+      "p95": 44.8428,
+      "max": 50.7939,
+      "n": 3615
+    },
+    "extract": {
+      "mean": 12.1107021,
+      "p50": 11.8046,
+      "p95": 15.3339,
+      "max": 40.3562,
+      "n": 3615
+    },
+    "extract_inference": {
+      "mean": 11.7721248,
+      "p50": 11.4732,
+      "p95": 14.8664,
+      "max": 39.8228,
+      "n": 3615
+    },
+    "track": {
+      "mean": 43.6770812,
+      "p50": 42.9847,
+      "p95": 51.0184,
+      "max": 101.2983,
+      "n": 3615
+    },
+    "backend_per_kf": {
+      "mean": 604.806556,
+      "p50": 632.1764,
+      "p95": 763.2071,
+      "max": 787.4508,
+      "n": 87
+    },
+    "map_per_kf": {
+      "mean": 10.3208897,
+      "p50": 10.4966,
+      "p95": 15.2657,
+      "max": 17.3848,
+      "n": 87
+    },
+    "total": {
+      "mean": 138.634276,
+      "p50": 122.2941,
+      "p95": 153.196,
+      "max": 946.565,
+      "n": 3615
+    },
+    "match_inference": {
+      "mean": 40.9066388,
+      "p50": 40.4055,
+      "p95": 47.1877,
+      "max": 83.011,
+      "n": 3614
+    },
+    "window_matching": {
+      "mean": 352.156363,
+      "p50": 359.4493,
+      "p95": 423.1866,
+      "max": 475.8156,
+      "n": 86
+    },
+    "bundle_adjustment": {
+      "mean": 111.016037,
+      "p50": 114.2622,
+      "p95": 150.2451,
+      "max": 158.4477,
+      "n": 86
+    },
+    "loop_detection": {
+      "mean": 145.216762,
+      "p50": 158.4351,
+      "p95": 184.6417,
+      "max": 215.3641,
+      "n": 87
+    },
+    "pose_graph": {
+      "mean": 1.49992025,
+      "p50": 1.278,
+      "p95": 3.5615,
+      "max": 4.7304,
+      "n": 79
+    }
+  },
+  "depth_raw": {
+    "abs_rel": 0.213330328,
+    "rmse_m": 0.367317945,
+    "delta1": 0.689262434,
+    "scale": 1
+  },
+  "depth_scaled": {
+    "abs_rel": 0.0780987826,
+    "rmse_m": 0.334760322,
+    "delta1": 0.914171815,
+    "scale": 0.846807009
+  },
+  "loop_check": {
+    "checked": 79,
+    "trans_median_m": 0.0618686337,
+    "trans_max_m": 0.252150663,
+    "rot_max_deg": 3.74883476,
+    "over_10cm": 24
+  },
+  "odometry": {
+    "ate_m": 0.107284232,
+    "ate_max_m": 0.209803679,
+    "ate_sim3_m": 0.036237173,
+    "sim3_scale": 0.783212013,
+    "rpe_trans_m": 0.0231448043,
+    "rpe_rot_deg": 0.480482359,
+    "pairs": 3615
+  },
+  "final": {
+    "ate_m": 0.111507782,
+    "ate_max_m": 0.249467522,
+    "ate_sim3_m": 0.0343882405,
+    "sim3_scale": 0.774825429,
+    "rpe_trans_m": 0.0235044817,
+    "rpe_rot_deg": 0.475105748,
+    "pairs": 3615
+  },
+  "map": {
+    "alignment": "sim3",
+    "reference_points": 222393,
+    "raw": {
+      "points": 1382852,
+      "accuracy_mean_m": 0.109898184,
+      "accuracy_median_m": 0.0656644776,
+      "accuracy_p90_m": 0.291070223,
+      "outliers_over_5cm": 0.587084518,
+      "completeness_5cm": 0.59126861
+    },
+    "voxel": {
+      "points": 892354,
+      "accuracy_mean_m": 0.136243734,
+      "accuracy_median_m": 0.0813977271,
+      "accuracy_p90_m": 0.351327538,
+      "outliers_over_5cm": 0.646207671,
+      "completeness_5cm": 0.591237134
+    },
+    "filtered": {
+      "points": 854605,
+      "accuracy_mean_m": 0.125916126,
+      "accuracy_median_m": 0.0772751719,
+      "accuracy_p90_m": 0.324300051,
+      "outliers_over_5cm": 0.632818671,
+      "completeness_5cm": 0.554918545
+    }
+  }
+}

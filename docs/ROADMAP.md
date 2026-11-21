@@ -13,7 +13,7 @@ Module names refer to [ARCHITECTURE.md](ARCHITECTURE.md).
 | 5 | Concurrent runtime + live camera | runtime | ✅ done (RGB-D live camera untested) |
 | 6 | Qt6 Perception Studio | apps/studio | ✅ done (webcam path untested in the GUI) |
 | 7 | Experiments + ablations report | scripts, eval | ✅ done (4 sequences, [EXPERIMENTS.md](EXPERIMENTS.md)) |
-| 8 | LightGlue matching | features (LightGlue), odometry, backend | 🔄 code and tests done; 4-sequence experiments running |
+| 8 | LightGlue matching | features (LightGlue), odometry, backend | ✅ done (odometry −18%, full system unchanged; ratio test stays default) |
 
 **Setup for all results below:** TUM RGB-D `freiburg1_xyz` (792 associated
 frames; from Phase 4 also `freiburg3_long_office_household`, 2,488 frames
@@ -379,3 +379,53 @@ Point-cloud filtering (RGB-D maps vs the ground-truth reference):
 - **The map reference uses Kinect depth.** It shares the sensor's noise and the fr2 scale bias, so RGB-D map scores mostly measure pose quality.
 - **Timing is sequential** (`neuroslam_vo`), not the threaded runtime. Phases 5 and 6 cover threaded latency.
 - **Not covered:** outdoor data, other RGB-D sensors, and the fr2 depth-scale correction (one calibration for all sequences, by protocol).
+
+## Phase 8: LightGlue matching ✅
+**Goal:** replace the ratio test with LightGlue, the matcher trained for SuperPoint, in tracking and in the backend, and measure it on the four Phase 7 sequences. Phase 7 found that SuperPoint lost to ORB as odometry on both fr1 sequences, and the ratio test, which ignores keypoint positions, was the obvious suspect.
+
+**Built.**
+- A `FeatureMatcher` interface with `RatioTestMatcher` and `LightGlueMatcher`. `RgbdOdometry` and `SlamBackend` take an optional matcher; without one nothing changes (ADR-007, ADR-017).
+- LightGlue runs through ONNX Runtime (fabio-sim/LightGlue-ONNX v1.0.0, fetched and hash-checked by `fetch_deps.ps1`). On DirectML it uses a session with both keypoint counts pinned to 1000, and shorter lists are padded. `OnnxModel` now runs multi-input models.
+- `--matcher ratio|lightglue` and `--backend-matcher` in `neuroslam_vo` and `neuroslam_run`. The threaded runtime and the studio give the tracking and backend threads their own matcher, since DirectML runs one inference at a time per session.
+- In the studio, a matcher selector (SuperPoint only) that is saved in session files.
+- In `neuroslam_bench`, LightGlue rows and `--only`.
+- Five new experiment configurations (Experiment 1c): 20 runs that extend `results/phase7/` under the same protocol (ADR-016), plus `bench_lightglue.log`.
+- Tests:
+  - On a shifted image, LightGlue's matches are 100% correct within 4 px, against 94% for the ratio test.
+  - DirectML and the CPU agree, and padding keeps the matches (> 98% shared in both tests).
+  - Other models and binary descriptors are rejected.
+  - Odometry passes keypoint positions to an injected matcher.
+  - 62/62 tests pass.
+
+### Exit criterion: LightGlue against the ratio test on four sequences, in every app
+**Met.**
+- [EXPERIMENTS.md](EXPERIMENTS.md) Experiment 1c compares the two matchers for odometry and the full system, with Kinect and network depth: ATE, RPE, inliers and time per frame.
+- The studio reproduces the CLI on fr1/xyz, processing every frame: 1.18 cm ATE with 30 loops, the same as `neuroslam_vo`.
+- `neuroslam_run` at 30 FPS tracked 14 FPS with 0 lost frames and 1.16 cm ATE. Its 29 loops are all within 3.2 cm of ground truth.
+
+ATE RMSE in cm, SuperPoint features. "Change" is the geometric mean over sequences against the ratio test.
+
+| System | Matcher | fr1/xyz | fr1/desk | fr2/xyz | fr3/office | Mean | Change | ms / frame |
+|---|---|---|---|---|---|---|---|---|
+| Odometry, Kinect (SE(3)) | ratio test | 6.88 | 8.95 | 1.51 | 10.19 | 6.88 | – | 21 |
+| | LightGlue | 4.56 | 4.14 | 1.65 | 13.83 | 6.04 | −18% | 55 |
+| BA + loops, Kinect (SE(3)) | ratio test | 1.21 | 1.68 | 1.50 | 1.92 | 1.58 | – | 39 |
+| | LightGlue in tracking only | 1.12 | 2.01 | 1.54 | 2.52 | 1.80 | +11% | 74 |
+| | LightGlue | 1.18 | 1.65 | 1.51 | 1.96 | 1.57 | −1% | 103 |
+| Odometry, network depth (Sim(3)) | ratio test | 3.64 | 13.65 | 3.79 | 58.75 | 19.96 | – | 60 |
+| | LightGlue | 3.35 | 13.18 | 3.62 | 58.72 | 19.72 | −4% | 104 |
+| BA + loops, network depth (Sim(3)) | ratio test | 1.72 | 7.27 | 4.33 | 21.15 | 8.62 | – | 90 |
+| | LightGlue | 1.80 | 7.75 | 3.44 | 21.21 | 8.55 | −3% | 176 |
+
+**Findings** (details in EXPERIMENTS.md, finding 8):
+1. **LightGlue gives better matches, not more.** Correspondences per frame stay about the same, but inliers rise 5–18% and the inlier share goes from 67–78% to 74–88%. RPE is equal or lower on all four sequences.
+2. **Odometry gains 18%, unevenly.** fr1/desk halves (8.95 → 4.14 cm, now below ORB's 5.00 cm) and fr1/xyz improves (6.88 → 4.56 cm). fr3/office gets worse (10.19 → 13.83 cm) even though its per-second error improves.
+3. **The full system does not improve.** The result is −1% with LightGlue everywhere and +11% (within noise) with LightGlue only in tracking. LightGlue verification accepts more loops (fr3/office 28 → 45), and none is wrong.
+4. **RGB-only gains are within noise** (−3 to −4%); network depth dominates.
+5. **The cost is about 40 ms per matched pair.** Tracking goes from 5–10 ms to about 42 ms, and backend window matching from about 90 to about 340 ms per keyframe. The full RGB-D system drops from 26 to 10 FPS (sequential). The pinned, padded session is 25% faster than running the exact size (37.6 vs 50.0 ms), and the CPU needs 1.2–1.3 s, so LightGlue is GPU-only in practice.
+6. **Decision:** the ratio test stays the default. `--matcher lightglue` is the better choice for SuperPoint odometry without a backend.
+
+### Scope notes
+- **One run per cell.** The full-system differences (−1%, +11%) are below the run-to-run noise measured in Phase 1.
+- **Not tested:** LightGlue only in the backend; fewer keypoints to cut its cost; LightGlue's other exports, such as fp16 or other opsets, which would need another download; and a learned matcher for ORB.
+- **The threaded runtime shares one GPU** between SuperPoint and two LightGlue sessions. In `neuroslam_run`, perception rose to 70 ms p50, against about 12 ms for SuperPoint alone, and backend window matching to 540 ms p50.

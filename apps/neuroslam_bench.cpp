@@ -4,7 +4,7 @@
 //
 // Models: superpoint, lightglue (static 1000-keypoint session, as the apps use
 // it), lightglue-dyn (dynamic shapes), depth-v2-s. LightGlue matches the first
-// frame with frame 10, 1000 SuperPoint keypoints each.
+// frame with frame 10, with the SuperPoint keypoints of each (at most 1000).
 //
 // Runs every model/device/input-size combination on the sequence's first
 // frame: 5 untimed warm-up calls, then N timed calls (default 50). Reports the
@@ -77,7 +77,7 @@ int main(int argc, char** argv) {
         });
       }
       if (fs::exists(lightglue_model)) {
-        // Input = keypoints per image (the "size" column), 1000 each as in tracking.
+        // Input = keypoints per image (the "size" column), at most 1000 each as in tracking.
         const Features a = superpoint.extract(frame.gray), b = superpoint.extract(later.gray);
         const auto pa = keypointPositions(a.keypoints), pb = keypointPositions(b.keypoints);
         // "lightglue" = the static 1000-keypoint session the apps use; "lightglue-dyn" = dynamic shapes.

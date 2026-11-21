@@ -42,6 +42,16 @@ Hybrid classical + learned visual SLAM in C++20.
 The Kinect rows use `--depth-edge 0.02`, which makes no difference once the backend runs.
 Removing loop closure roughly doubles the error (+99%); replacing neural depth with Kinect depth cuts RGB-only error by 79%.
 
+**LightGlue instead of the ratio test** (SuperPoint + Kinect depth, mean over the four sequences)
+
+| Pipeline | Ratio test | LightGlue | ms / frame |
+|---|---|---|---|
+| Odometry | 6.88 cm | 6.04 cm (−18%) | 21 → 55 |
+| BA + loop closure | 1.58 cm | 1.57 cm (−1%) | 39 → 103 |
+
+LightGlue raises the inlier share from 67–78% to 74–88% and halves odometry error on fr1/desk. Once the backend runs, the
+gain disappears, and each matched pair costs about 40 ms on the GPU. The ratio test therefore stays the default.
+
 **Threaded runtime:** ORB + Kinect + backend ran for 5 minutes at 30 FPS with 0 dropped frames and 11 ms p95 end-to-end latency. The camera-free path (network depth) tracks about 18 FPS and drops the rest at capture.
 
 Depth Anything V2-S inference takes 34 ms on the GPU and 920 ms on the CPU (518×392).
@@ -122,7 +132,7 @@ Perception Studio (GUI): pick a sequence or webcam, features, matcher, depth sou
     --no-pacing --autorun --save-session results\run.json --export-map results\map.ply --screenshot results\run.png --quit-when-done
 ```
 
-Multi-sequence experiments (Phase 7): `python scripts/run_experiments.py --rerun`, then `python scripts/make_report.py`
+Multi-sequence experiments (Phases 7 and 8): `python scripts/run_experiments.py --rerun`, then `python scripts/make_report.py`
 (writes `docs/EXPERIMENTS.md` and `docs/figures/`). The published metrics are committed in `results/phase7/`,
 so `make_report.py` also works on its own.
 

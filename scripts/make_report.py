@@ -239,7 +239,7 @@ def exp3_tables(data):
         seq_rows.append([SEQ_LABEL[seq], p50_p95(sp, "extract_inference"), p50_p95(net, "depth_inference"),
                          p50_p95(lg, "match_inference")])
     seq_table = table(["Sequence", "SuperPoint inference p50 / p95", "Depth inference (518×392) p50 / p95",
-                       "LightGlue inference (1000 keypoints) p50 / p95"], seq_rows)
+                       "LightGlue inference (padded to 1000) p50 / p95"], seq_rows)
     return bench_table, seq_table
 
 
@@ -354,7 +354,7 @@ SHORT = {
     "odo_sp_lg_net": "SP+LG+net odo", "slam_sp_lg_net": "SP+LG+net full",
 }
 # Points that land on top of each other in the scatter get their labels pushed apart.
-LABEL_OFFSET = {"ORB odo": (-6, 6, "right"), "ORB+edge odo": (-6, -12, "right"), "SP full": (-6, -12, "right")}
+LABEL_OFFSET = {"ORB odo": (0, 8, "center"), "ORB+edge odo": (-18, -16, "center"), "SP full": (-6, -12, "right")}
 
 
 def figure_latency_accuracy(data, path):
@@ -381,14 +381,15 @@ def figure_latency_accuracy(data, path):
     ax.set_ylabel("ATE, mean over 4 sequences (cm)", color=TEXT2, fontsize=9)
     ax.set_ylim(bottom=0)
     ax.set_xlim(left=0)
-    ax.legend(frameon=False, fontsize=9, labelcolor=TEXT2, loc="upper left")
+    ax.legend(frameon=False, fontsize=9, labelcolor=TEXT2, loc="upper right", bbox_to_anchor=(1.0, 0.64))
     fig.tight_layout()
     fig.savefig(path, dpi=150, facecolor=SURFACE)
     plt.close(fig)
 
 
 def figure_breakdown(data, path, seq="fr3_office"):
-    cfgs = ["odo_orb", "odo_sp", "odo_sp_lg", "slam_orb_edge", "slam_sp_edge", "odo_sp_net", "slam_sp_net"]
+    cfgs = ["odo_orb", "odo_sp", "odo_sp_lg", "slam_orb_edge", "slam_sp_edge", "slam_sp_lg", "odo_sp_net",
+            "slam_sp_net"]
     cfgs = [c for c in cfgs if (seq, c) in data]
     stages = ["depth network", "features", "tracking", "backend", "map"]
     fig, ax = plt.subplots(figsize=(8.5, 3.8), facecolor=SURFACE)
@@ -477,9 +478,9 @@ one median scale factor per frame. The ATE columns are RGB-only odometry.
 
 ### Experiment 3: CPU vs DirectML inference
 `neuroslam_bench` (50 iterations on the first fr1/desk frame; the inputs are fixed-size, so the numbers
-do not depend on the sequence). LightGlue matches that frame with frame 10, 1000 SuperPoint keypoints
-each: `lightglue` is the session the apps use (both keypoint counts pinned to 1000, shorter lists
-padded), `lightglue-dyn` the same model with dynamic shapes:
+do not depend on the sequence). LightGlue matches that frame with frame 10, using the SuperPoint
+keypoints found in each (834 and 892). `lightglue` is the session the apps use: both keypoint counts
+are pinned to 1000 and shorter lists are padded. `lightglue-dyn` is the same model with dynamic shapes:
 
 {bench_table}
 

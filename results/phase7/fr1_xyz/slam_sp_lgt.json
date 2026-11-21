@@ -1,0 +1,143 @@
+{
+  "sequence": "rgbd_dataset_freiburg1_xyz",
+  "features": "superpoint",
+  "depth": "sensor",
+  "matcher": "lightglue",
+  "backend_matcher": "ratio",
+  "device": "dml",
+  "depth_edge": 0,
+  "tracking": "keyframe",
+  "backend": "ba+loops",
+  "frames": 792,
+  "lost": 0,
+  "keyframes": 63,
+  "correspondences": 551.842172,
+  "inliers": 437.190657,
+  "loops": 27,
+  "fps": 10.9105439,
+  "latency_ms": {
+    "load": {
+      "mean": 14.9837888,
+      "p50": 14.448,
+      "p95": 19.8763,
+      "max": 27.8538,
+      "n": 792
+    },
+    "depth": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "depth_inference": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "extract": {
+      "mean": 12.7015634,
+      "p50": 12.484,
+      "p95": 15.3154,
+      "max": 36.2461,
+      "n": 792
+    },
+    "extract_inference": {
+      "mean": 12.3068073,
+      "p50": 12.1109,
+      "p95": 14.8675,
+      "max": 35.5376,
+      "n": 792
+    },
+    "track": {
+      "mean": 46.4923141,
+      "p50": 45.94,
+      "p95": 52.5475,
+      "max": 63.2834,
+      "n": 792
+    },
+    "backend_per_kf": {
+      "mean": 218.16573,
+      "p50": 225.9802,
+      "p95": 275.6396,
+      "max": 308.7838,
+      "n": 63
+    },
+    "map_per_kf": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "total": {
+      "mean": 91.5317585,
+      "p50": 73.9427,
+      "p95": 294.3957,
+      "max": 387.2321,
+      "n": 792
+    },
+    "match_inference": {
+      "mean": 43.2194064,
+      "p50": 43.0422,
+      "p95": 46.3021,
+      "max": 53.7833,
+      "n": 791
+    },
+    "window_matching": {
+      "mean": 103.003068,
+      "p50": 105.8959,
+      "p95": 138.3011,
+      "max": 140.4612,
+      "n": 62
+    },
+    "bundle_adjustment": {
+      "mean": 90.0265629,
+      "p50": 95.6667,
+      "p95": 113.9135,
+      "max": 121.2548,
+      "n": 62
+    },
+    "loop_detection": {
+      "mean": 27.2638524,
+      "p50": 12.0508,
+      "p95": 67.184,
+      "max": 73.8936,
+      "n": 63
+    },
+    "pose_graph": {
+      "mean": 1.4715963,
+      "p50": 1.5923,
+      "p95": 1.8759,
+      "max": 1.9236,
+      "n": 27
+    }
+  },
+  "loop_check": {
+    "checked": 27,
+    "trans_median_m": 0.00981066174,
+    "trans_max_m": 0.0293911776,
+    "rot_max_deg": 1.86156397,
+    "over_10cm": 0
+  },
+  "odometry": {
+    "ate_m": 0.04556145,
+    "ate_max_m": 0.0847011754,
+    "ate_sim3_m": 0.044987379,
+    "sim3_scale": 0.961633775,
+    "rpe_trans_m": 0.020790289,
+    "rpe_rot_deg": 1.24077485,
+    "pairs": 790
+  },
+  "final": {
+    "ate_m": 0.0112404678,
+    "ate_max_m": 0.0473985554,
+    "ate_sim3_m": 0.0112207024,
+    "sim3_scale": 1.0035973,
+    "rpe_trans_m": 0.0175076713,
+    "rpe_rot_deg": 1.10792625,
+    "pairs": 790
+  }
+}

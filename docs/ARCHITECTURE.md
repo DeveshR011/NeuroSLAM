@@ -253,6 +253,7 @@ queue block instead of drop, so a GUI run reproduces `neuroslam_vo` exactly.
   - Padding is close to transparent: on a 900 × 850 keypoint pair, more than 98% of matches are shared with the unpadded run (unit test). On a real pair it reproduced 743 of the 750 matches.
   - The interface keeps ORB and every earlier configuration on the old code path, unchanged.
 - **Cost.** One LightGlue call costs 3–4 SuperPoint inferences, so the tracker's frame budget grows by about 38 ms. In the backend every window pair and loop candidate needs its own call. On the CPU the model is unusable, at about 1.3 s per pair.
+- **Outcome (Phase 8 experiments).** LightGlue lowers SuperPoint odometry ATE by 18% over the four sequences, but leaves the full system unchanged (−1%) while running at 103 instead of 39 ms per frame. The ratio test therefore stays the default, and LightGlue remains an option.
 
 ## 5. Known limitations
 - No relocalization and no keyframe culling. A long tracking failure is unrecoverable, and memory grows with keyframes: about 0.1 MB each for ORB and 1.2 MB each for SuperPoint.
