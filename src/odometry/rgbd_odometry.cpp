@@ -27,8 +27,14 @@ bool isDepthSmooth(const cv::Mat& depth, const cv::Point2f& pt, double z, double
 
 }  // namespace
 
-RgbdOdometry::RgbdOdometry(const CameraIntrinsics& camera, const OdometryParams& params)
-    : camera_(camera), params_(params) {}
+RgbdOdometry::RgbdOdometry(const CameraIntrinsics& camera, const OdometryParams& params, FeatureMatcher* matcher)
+    : camera_(camera), params_(params), matcher_(matcher) {}
+
+RgbdOdometry::Keyframe RgbdOdometry::makeKeyframe(const RgbdFrame& frame, const Features& features,
+                                                  const Pose& T_world_cam) const {
+  return Keyframe{frame.id, features, matcher_ ? keypointPositions(features.keypoints) : std::vector<cv::Point2f>{},
+                  frame.depth, T_world_cam};
+}
 
 bool RgbdOdometry::needsNewKeyframe(const Pose& T_kf_cur, int inliers) const {
   const double rotation_deg = rotationAngle(T_kf_cur) * 180.0 / std::numbers::pi;
@@ -39,7 +45,7 @@ bool RgbdOdometry::needsNewKeyframe(const Pose& T_kf_cur, int inliers) const {
 TrackResult RgbdOdometry::track(const RgbdFrame& frame, const Features& features) {
   TrackResult result;
   if (!keyframe_) {
-    keyframe_ = Keyframe{frame.id, features, frame.depth, Pose::Identity()};
+    keyframe_ = makeKeyframe(frame, features, Pose::Identity());
     last_pose_ = Pose::Identity();
     result.status = TrackStatus::Initialized;
     result.is_keyframe = true;
@@ -48,7 +54,13 @@ TrackResult RgbdOdometry::track(const RgbdFrame& frame, const Features& features
   }
   result.reference_id = keyframe_->id;
 
-  const auto matches = matchDescriptors(keyframe_->features.descriptors, features.descriptors, params_.match_ratio);
+  std::vector<cv::DMatch> matches;
+  if (matcher_) {
+    const std::vector<cv::Point2f> points = keypointPositions(features.keypoints);
+    matches = matcher_->match({keyframe_->points, keyframe_->features.descriptors}, {points, features.descriptors});
+  } else {
+    matches = matchDescriptors(keyframe_->features.descriptors, features.descriptors, params_.match_ratio);
+  }
 
   std::vector<cv::Point2f> kf_pixels, cur_pixels;
   std::vector<double> kf_depths;
@@ -86,7 +98,7 @@ TrackResult RgbdOdometry::track(const RgbdFrame& frame, const Features& features
   }
 
   if (needsNewKeyframe(T_kf_cur, result.inliers)) {
-    keyframe_ = Keyframe{frame.id, features, frame.depth, result.T_world_cam};
+    keyframe_ = makeKeyframe(frame, features, result.T_world_cam);
     result.is_keyframe = true;
   }
   return result;

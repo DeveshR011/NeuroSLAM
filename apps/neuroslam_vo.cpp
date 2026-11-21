@@ -5,6 +5,8 @@
 //     --out FILE         trajectory output, TUM format         (default trajectory.txt)
 //     --map FILE         export the keyframe point-cloud map (.ply or .pcd)
 //     --features NAME    orb | superpoint                       (default orb)
+//     --matcher NAME     ratio | lightglue (SuperPoint only)    (default ratio)
+//     --backend-matcher NAME  matcher for the backend's keyframe pairs (default: --matcher)
 //     --depth NAME       sensor | neural                        (default sensor)
 //     --device NAME      cpu | dml, for the neural models       (default dml)
 //     --models DIR       ONNX model directory                   (default models)
@@ -44,6 +46,7 @@
 #include "depth/neural_depth.hpp"
 #include "eval/depth_metrics.hpp"
 #include "eval/metrics.hpp"
+#include "features/matcher.hpp"
 #include "features/orb.hpp"
 #include "features/superpoint.hpp"
 #include "io/tum_dataset.hpp"
@@ -66,6 +69,8 @@ struct Options {
   fs::path models = "models";
   fs::path vocabulary;
   std::string features = "orb";
+  std::string matcher = "ratio";
+  std::string backend_matcher;  // empty = matcher
   std::string depth = "sensor";
   Device device = Device::DirectML;
   int depth_height = 392;
@@ -91,6 +96,8 @@ Options parseArgs(int argc, char** argv) {
     if (arg == "--out") o.trajectory = value();
     else if (arg == "--map") o.map = value();
     else if (arg == "--features") o.features = value();
+    else if (arg == "--matcher") o.matcher = value();
+    else if (arg == "--backend-matcher") o.backend_matcher = value();
     else if (arg == "--depth") o.depth = value();
     else if (arg == "--device") o.device = parseDevice(value());
     else if (arg == "--models") o.models = value();
@@ -107,6 +114,12 @@ Options parseArgs(int argc, char** argv) {
   }
   if (o.features != "orb" && o.features != "superpoint") throw std::invalid_argument("--features: orb | superpoint");
   if (o.depth != "sensor" && o.depth != "neural") throw std::invalid_argument("--depth: sensor | neural");
+  if (o.backend_matcher.empty()) o.backend_matcher = o.matcher;
+  for (const auto& m : {o.matcher, o.backend_matcher}) {
+    if (m != "ratio" && m != "lightglue") throw std::invalid_argument("--matcher: ratio | lightglue");
+    if (m == "lightglue" && o.features != "superpoint")
+      throw std::invalid_argument("LightGlue matches SuperPoint features: add --features superpoint");
+  }
   if (o.slam && o.frame_to_frame) throw std::invalid_argument("--slam needs keyframe tracking");
   if (o.vocabulary.empty()) o.vocabulary = o.models / ("vocab_" + o.features + ".bin");
   return o;
@@ -181,10 +194,12 @@ int run(const Options& opt) {
   const auto groundtruth = app::loadGroundtruth(opt.sequence);
   if (opt.map_eval && !groundtruth) throw std::invalid_argument("--map-eval needs groundtruth.txt");
   std::printf("Sequence  %s  (%zu rgb-d frames)\n", opt.sequence.filename().string().c_str(), sequence.frames.size());
-  std::printf("Config    features=%s depth=%s device=%s tracking=%s depth-edge=%.3f backend=%s\n",
-              opt.features.c_str(), opt.depth.c_str(), deviceName(opt.device),
+  std::printf("Config    features=%s matcher=%s depth=%s device=%s tracking=%s depth-edge=%.3f backend=%s",
+              opt.features.c_str(), opt.matcher.c_str(), opt.depth.c_str(), deviceName(opt.device),
               opt.frame_to_frame ? "frame-to-frame" : "keyframe", opt.depth_edge,
               !opt.slam ? "off" : opt.loops ? "ba+loops" : "ba");
+  if (opt.slam) std::printf(" backend-matcher=%s", opt.backend_matcher.c_str());
+  std::printf("\n");
 
   const cv::Size image_size = loadFrame(sequence, 0).color.size();
 
@@ -208,9 +223,17 @@ int run(const Options& opt) {
                 depth_net->describe().c_str());
   }
 
+  // One LightGlue session serves tracking and the backend: this app is sequential.
+  std::optional<LightGlueMatcher> lightglue;
+  const bool track_lightglue = opt.matcher == "lightglue";
+  if (track_lightglue || (opt.slam && opt.backend_matcher == "lightglue")) {
+    lightglue.emplace(opt.models / kLightGlueModelFile, opt.device, image_size, 0.0f, kMaxFeatures);
+    std::printf("LightGlue model\n%s", lightglue->describe().c_str());
+  }
+
   OdometryParams odometry_params = opt.frame_to_frame ? OdometryParams::frameToFrame() : OdometryParams{};
   odometry_params.depth_edge_threshold = opt.depth_edge;
-  RgbdOdometry odometry(sequence.camera, odometry_params);
+  RgbdOdometry odometry(sequence.camera, odometry_params, track_lightglue ? &*lightglue : nullptr);
 
   std::optional<Vocabulary> vocabulary;
   std::optional<SlamBackend> backend;
@@ -222,11 +245,12 @@ int run(const Options& opt) {
     BackendParams params;
     params.ba_window = opt.ba_window;
     params.loop_closure = opt.loops;
-    backend.emplace(sequence.camera, vocabulary ? &*vocabulary : nullptr, params);
+    backend.emplace(sequence.camera, vocabulary ? &*vocabulary : nullptr, params,
+                    opt.backend_matcher == "lightglue" ? &*lightglue : nullptr);
   }
 
   LatencyStats load_ms, depth_ms, extract_ms, track_ms, backend_ms, map_ms, total_ms;
-  TimingStats depth_split, feature_split;
+  TimingStats depth_split, feature_split, match_split;
   DepthScore depth_raw, depth_aligned;
   struct Tracked {
     std::uint64_t id;
@@ -270,6 +294,7 @@ int run(const Options& opt) {
 
     TrackResult result;
     timed(track_ms, [&] { result = odometry.track(frame, features); });
+    if (track_lightglue && result.status != TrackStatus::Initialized) match_split.add(lightglue->lastTiming());
 
     if (result.is_keyframe) {
       ++keyframes;
@@ -326,6 +351,11 @@ int run(const Options& opt) {
   printStage("  inference", feature_split.inf);
   printStage("  postprocess", feature_split.post);
   printStage("track", track_ms);
+  if (track_lightglue) {
+    printStage("  lightglue pre", match_split.pre);
+    printStage("  lightglue inf", match_split.inf);
+    printStage("  lightglue post", match_split.post);
+  }
   printStage("backend (per kf)", backend_ms);
   if (backend) {
     printStage("  window match", backend->timing().window_matching_ms);
@@ -346,6 +376,7 @@ int run(const Options& opt) {
 
   app::JsonObject metrics;
   metrics.add("sequence", opt.sequence.filename().string()).add("features", opt.features).add("depth", opt.depth);
+  metrics.add("matcher", opt.matcher).add("backend_matcher", opt.slam ? opt.backend_matcher : "none");
   metrics.add("device", deviceName(opt.device)).add("depth_edge", opt.depth_edge);
   metrics.add("tracking", opt.frame_to_frame ? "frame-to-frame" : "keyframe");
   metrics.add("backend", !opt.slam ? "off" : opt.loops ? "ba+loops" : "ba");
@@ -359,7 +390,9 @@ int run(const Options& opt) {
   latency.add("extract_inference", app::latencyJson(feature_split.inf)).add("track", app::latencyJson(track_ms));
   latency.add("backend_per_kf", app::latencyJson(backend_ms)).add("map_per_kf", app::latencyJson(map_ms));
   latency.add("total", app::latencyJson(total_ms));
+  if (track_lightglue) latency.add("match_inference", app::latencyJson(match_split.inf));
   if (backend) {
+    latency.add("window_matching", app::latencyJson(backend->timing().window_matching_ms));
     latency.add("bundle_adjustment", app::latencyJson(backend->timing().bundle_adjustment_ms));
     latency.add("loop_detection", app::latencyJson(backend->timing().loop_detection_ms));
     latency.add("pose_graph", app::latencyJson(backend->timing().pose_graph_ms));
@@ -429,7 +462,8 @@ int main(int argc, char** argv) {
     return run(parseArgs(argc, argv));
   } catch (const std::invalid_argument& e) {
     std::cerr << "error: " << e.what() << "\nusage: neuroslam_vo <tum_sequence_dir> [--out FILE] [--map FILE]"
-              << " [--features orb|superpoint] [--depth sensor|neural] [--device cpu|dml] [--models DIR]"
+              << " [--features orb|superpoint] [--matcher ratio|lightglue] [--backend-matcher ratio|lightglue]"
+              << " [--depth sensor|neural] [--device cpu|dml] [--models DIR]"
               << " [--depth-height N] [--depth-edge R] [--frame-to-frame] [--slam] [--ba-window N] [--no-loops]"
               << " [--vocab FILE] [--metrics FILE] [--map-eval]\n";
     return 2;

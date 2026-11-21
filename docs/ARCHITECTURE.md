@@ -13,11 +13,11 @@ interface is introduced only when runtime polymorphism is actually needed
 
 ```mermaid
 graph LR
-    subgraph Built[Built - Phases 1-7]
+    subgraph Built[Built - Phases 1-8]
         core[core<br/>camera, pose, frame,<br/>timestamps, latency]
         io[io<br/>TUM reader, calibration files,<br/>trajectory files]
         inference[inference<br/>ONNX Runtime CPU / DirectML]
-        features[features<br/>ORB, SuperPoint,<br/>descriptor matching]
+        features[features<br/>ORB, SuperPoint,<br/>ratio test, LightGlue]
         depth[depth<br/>Depth Anything V2]
         odometry[odometry<br/>PnP-RANSAC,<br/>keyframe RGB-D VO]
         mapping[mapping<br/>point clouds, voxel grid,<br/>outlier removal, PLY/PCD]
@@ -52,7 +52,7 @@ algorithm testable with in-memory data.
 | 1. Sensor input | `io` (datasets, calibration files), `runtime` (paced replay, webcam) | 1, 5 |
 | 2. Image processing | `io` (decode, depth scaling); undistortion is done on keypoints, not images | 1 |
 | 3A. Classical vision | `features` (ORB + Hamming matching) | 1 |
-| 3B. Neural vision | `inference`, `depth`, `features` (SuperPoint) | 3 |
+| 3B. Neural vision | `inference`, `depth`, `features` (SuperPoint, LightGlue) | 3, 8 |
 | 4. Visual odometry | `odometry` (keyframe-based) | 1, 2 |
 | 5. 3D reconstruction | `mapping` | 2 |
 | 6. SLAM backend | `backend` | 4 |
@@ -70,7 +70,8 @@ TUM sequence dir
    features: OrbExtractor | SuperPointExtractor (ONNX) ──────┤ Features {keypoints, descriptors}
                                                              ▼
                           odometry::RgbdOdometry::track(frame, features)
-                            1. match keyframe→current descriptors (ratio test; Hamming or L2)
+                            1. match keyframe→current: ratio test (Hamming or L2), or LightGlue
+                               on positions + descriptors (--matcher lightglue, SuperPoint; ADR-017)
                             2. back-project keyframe keypoints with keyframe depth → 3D
                             3. solvePnPRansac(3D_kf, 2D_cur) → T_cur_kf
                             4. T_world_cur = T_world_kf · T_cur_kf⁻¹
@@ -90,7 +91,7 @@ With `--slam`, every keyframe also goes to `backend::SlamBackend::addKeyframe`:
 ```
 keyframe (features, depth, reference keyframe id, T_ref_kf)
   1. place it: T_world_kf = T_world_ref (corrected) · T_ref_kf; add odometry edge ref → kf
-  2. local BA: match against the other 7 window keyframes (PnP-verified), chain into tracks,
+  2. local BA: match against the other 7 window keyframes (PnP-verified; --backend-matcher), chain into tracks,
      Ceres BA (reprojection + disparity, Huber), oldest fixed; refined steps replace odometry edges
   3. loop closure: BoW query (≥ 10 s older, score ≥ 0.3 × previous keyframe's) → best 3
      → PnP-RANSAC with the candidate's depth (≥ 50 inliers) → robust loop edge → pose graph
@@ -180,6 +181,7 @@ queue block instead of drop, so a GUI run reproduces `neuroslam_vo` exactly.
 ### ADR-007: Polymorphism by selection, not class hierarchies
 - **Decision.** There is still no virtual interface. `RgbdOdometry::track` takes a `Features` struct; the app picks ORB or SuperPoint and wraps the choice in a `std::function`. Neural depth is a data replacement (ADR-004), so the planned `DepthSource` interface turned out to be unnecessary.
 - **Why.** Both swaps the spec asks for are satisfied by "caller provides the data". In Phase 5 the runtime did not need to own extractors either: its stages and frame sources are `std::function`s (ADR-014).
+- **Outcome (Phase 8).** The first virtual interface is `FeatureMatcher` (ADR-017). A matcher is called from inside odometry and the backend, not before them, so "caller provides the data" does not apply. Both consumers take an optional, non-owning pointer; without one they use the ratio test exactly as before.
 
 ### ADR-008: In-house point-cloud processing on nanoflann instead of PCL
 - **Context.** PCL from vcpkg pulls about 16 Boost libraries plus flann and qhull (45–90 min build) for the three operations Phase 2 needs.
@@ -238,6 +240,19 @@ queue block instead of drop, so a GUI run reproduces `neuroslam_vo` exactly.
   - Maps are scored against a reference cloud: the same keyframes placed with ground-truth poses and back-projected with Kinect depth (`--map-eval`). The map is aligned with the trajectory's ATE alignment, not with ICP, so pose error counts.
   - Latency is the sequential per-frame time without disk loading; backend and map work are amortized over all frames.
 - **Why.** The sequential app removes scheduling noise from accuracy, and one protocol for every cell makes rows comparable across sequences. Scoring the map against ground-truth geometry turns "point-cloud filtering helps" into numbers (outlier share, completeness) instead of a visual impression.
+
+### ADR-017: LightGlue through a matcher interface, one static session per thread
+- **Context.** The ratio test matches descriptors one by one and ignores where keypoints are. SuperPoint + ratio test lost to ORB as odometry on both fr1 sequences (Phase 7). LightGlue (ICCV 2023) is the matcher trained for SuperPoint. It attends over both images' keypoints, positions included, and returns matches with a confidence.
+- **Decision.**
+  - `features` gains `FeatureMatcher::match(a, b)`, where each side is keypoint positions plus descriptors. `RatioTestMatcher` wraps the old code and `LightGlueMatcher` runs the ONNX model: `superpoint_lightglue_fused_cpu.onnx` from fabio-sim/LightGlue-ONNX v1.0.0, pinned by SHA-256 in `fetch_deps.ps1`. Keypoints are normalized to the longer image side, and the model's own filter keeps matches scoring above 0.1.
+  - `RgbdOdometry` and `SlamBackend` take an optional matcher; `--matcher` and `--backend-matcher` choose it. Only SuperPoint is accepted, since the model is trained on its 256-d descriptors.
+  - Like every model here (ADR-009), the session pins its symbolic dimensions: both keypoint counts are fixed at 1000, the SuperPoint cap. Shorter lists are padded with keypoints far outside the image (normalized −4) and zero descriptors, and matches to padding are dropped. Lists longer than 1000 fall back to a second, dynamic session.
+  - DirectML runs one inference at a time per session, so every thread that matches owns its own `LightGlueMatcher`. `neuroslam_run` and the studio build two, one for tracking and one for the backend.
+- **Why.**
+  - With dynamic shapes, inference took 60 ms p50 on the RTX 4050, with a long tail (p95 128 ms, max 534 ms) as keypoint counts changed. The pinned session takes 37.5 ms p50 and 42.5 ms p95.
+  - Padding is close to transparent: on a 900 × 850 keypoint pair, more than 98% of matches are shared with the unpadded run (unit test). On a real pair it reproduced 743 of the 750 matches.
+  - The interface keeps ORB and every earlier configuration on the old code path, unchanged.
+- **Cost.** One LightGlue call costs 3–4 SuperPoint inferences, so the tracker's frame budget grows by about 38 ms. In the backend every window pair and loop candidate needs its own call. On the CPU the model is unusable, at about 1.3 s per pair.
 
 ## 5. Known limitations
 - No relocalization and no keyframe culling. A long tracking failure is unrecoverable, and memory grows with keyframes: about 0.1 MB each for ORB and 1.2 MB each for SuperPoint.

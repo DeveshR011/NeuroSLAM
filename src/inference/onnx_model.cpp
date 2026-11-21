@@ -63,16 +63,28 @@ OnnxModel::OnnxModel(const std::filesystem::path& path, Device device, const Dim
     input_names_.emplace_back(session_.GetInputNameAllocated(i, allocator).get());
   for (std::size_t i = 0; i < session_.GetOutputCount(); ++i)
     output_names_.emplace_back(session_.GetOutputNameAllocated(i, allocator).get());
-  if (input_names_.size() != 1) throw std::runtime_error("expected a single-input model: " + path.string());
+  if (input_names_.empty()) throw std::runtime_error("model has no inputs: " + path.string());
 }
 
 std::vector<Ort::Value> OnnxModel::run(std::vector<float>& input, const std::array<std::int64_t, 4>& shape) {
-  Ort::Value tensor =
-      Ort::Value::CreateTensor<float>(memory_info_, input.data(), input.size(), shape.data(), shape.size());
-  const char* in_name = input_names_[0].c_str();
+  if (input_names_.size() != 1) throw std::logic_error("OnnxModel::run: the model has several inputs");
+  return run({TensorInput{input.data(), input.size(), {shape.begin(), shape.end()}}});
+}
+
+std::vector<Ort::Value> OnnxModel::run(const std::vector<TensorInput>& inputs) {
+  if (inputs.size() != input_names_.size()) throw std::invalid_argument("OnnxModel::run: wrong number of inputs");
+  std::vector<Ort::Value> tensors;
+  std::vector<const char*> in_names;
+  for (std::size_t i = 0; i < inputs.size(); ++i) {
+    const TensorInput& in = inputs[i];
+    tensors.push_back(
+        Ort::Value::CreateTensor<float>(memory_info_, in.data, in.size, in.shape.data(), in.shape.size()));
+    in_names.push_back(input_names_[i].c_str());
+  }
   std::vector<const char*> out_names;
   for (const auto& n : output_names_) out_names.push_back(n.c_str());
-  return session_.Run(Ort::RunOptions{nullptr}, &in_name, &tensor, 1, out_names.data(), out_names.size());
+  return session_.Run(Ort::RunOptions{nullptr}, in_names.data(), tensors.data(), tensors.size(), out_names.data(),
+                      out_names.size());
 }
 
 std::string OnnxModel::describe() const {

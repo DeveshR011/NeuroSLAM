@@ -36,6 +36,7 @@ struct SessionConfig {
   int camera_index = 0;
   std::filesystem::path calibration;  // OpenCV YAML, required for the webcam
   std::string features = "orb";      // orb | superpoint
+  std::string matcher = "ratio";     // ratio | lightglue (SuperPoint only), for tracking and the backend
   std::string depth = "sensor";      // sensor | neural (the webcam needs neural)
   Device device = Device::DirectML;
   std::filesystem::path models = "models";

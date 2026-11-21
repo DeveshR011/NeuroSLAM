@@ -1,7 +1,7 @@
 # NeuroSLAM
 
 Hybrid classical + learned visual SLAM in C++20.
-- **Inputs:** ORB or SuperPoint features; Kinect or neural (Depth Anything V2) depth.
+- **Inputs:** ORB or SuperPoint features, matched with a ratio test or LightGlue; Kinect or neural (Depth Anything V2) depth.
 - **SLAM:** keyframe PnP-RANSAC tracking, then a Ceres backend with local bundle adjustment, bag-of-words loop closure and pose-graph optimization.
 - **Runtime:** a threaded pipeline with bounded queues, fed by a webcam or a dataset replayed in real time.
 - **Perception Studio:** a Qt6 GUI with live camera, depth and match views, a 3D OpenGL map, telemetry, run controls, map export and session files.
@@ -53,7 +53,7 @@ See the roadmap for the full tables, open findings and caveats.
 src/core        camera model + back-projection, pose types, frames, timestamp association, latency stats
 src/io          TUM RGB-D reader, TUM trajectory format
 src/inference   ONNX Runtime session wrapper (CPU / DirectML)
-src/features    ORB, SuperPoint (ONNX), ratio-test matching for binary or float descriptors
+src/features    ORB, SuperPoint (ONNX), matchers: ratio test (binary or float descriptors), LightGlue (ONNX)
 src/depth       Depth Anything V2 (ONNX)
 src/odometry    PnP-RANSAC pose estimation, keyframe-based RGB-D odometry
 src/mapping     point clouds from RGB-D, voxel grid, statistical outlier removal, PLY/PCD export
@@ -76,7 +76,7 @@ Prerequisites: Visual Studio 2022 (or Build Tools) with the C++ workload, CMake 
 [vcpkg](https://github.com/microsoft/vcpkg), and a DirectX 12 GPU for the `dml` device (optional).
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\fetch_deps.ps1   # ONNX Runtime, DirectML, models (~125 MB)
+powershell -ExecutionPolicy Bypass -File scripts\fetch_deps.ps1   # ONNX Runtime, DirectML, models (~170 MB)
 $env:VCPKG_ROOT = "D:\vcpkg"                                       # wherever vcpkg is cloned
 cmake --preset msvc                                                # first run builds OpenCV etc. via vcpkg
 cmake --build --preset release
@@ -112,7 +112,7 @@ $bin = "build\msvc\apps\Release"
 & $bin\neuroslam_bench.exe data\rgbd_dataset_freiburg1_xyz
 ```
 
-Perception Studio (GUI): pick a sequence or webcam, features, depth source and backend, then Start.
+Perception Studio (GUI): pick a sequence or webcam, features, matcher, depth source and backend, then Start.
 "Process every frame" reproduces `neuroslam_vo` exactly; unticked, frames are dropped like a live camera.
 
 ```powershell
@@ -128,6 +128,8 @@ so `make_report.py` also works on its own.
 
 `neuroslam_vo` options:
 - `--features orb|superpoint`, `--depth sensor|neural`, `--device cpu|dml`, `--models DIR`
+- `--matcher ratio|lightglue`: LightGlue needs SuperPoint features. `--backend-matcher ratio|lightglue`
+  picks the backend's matcher separately (default: the same as `--matcher`).
 - `--depth-height N`: depth network input height, a multiple of 14.
 - `--depth-edge R`: skip keypoints whose 3×3 depth window spans more than R × depth. 0.02 fixed SuperPoint odometry on fr1/xyz but did not help on other sequences (Phase 7).
 - `--frame-to-frame`: track against the previous frame instead of keyframes.
@@ -150,6 +152,7 @@ Fetched by `scripts/fetch_deps.ps1`, never committed:
 
 - Depth Anything V2 Small, metric indoor, ONNX export by [fabio-sim/Depth-Anything-ONNX](https://github.com/fabio-sim/Depth-Anything-ONNX), Apache-2.0.
 - SuperPoint, ONNX export by [fabio-sim/LightGlue-ONNX](https://github.com/fabio-sim/LightGlue-ONNX). The Magic Leap weights are licensed for **non-commercial research use only**.
+- LightGlue for SuperPoint (`superpoint_lightglue_fused_cpu.onnx`, release v1.0.0 of the same repository); the LightGlue weights are Apache-2.0.
 - ONNX Runtime (MIT) and DirectML redistributable (Microsoft), from nuget.org.
 
 Qt 6 (LGPL-3.0) is linked dynamically and deployed next to the studio by `windeployqt`.

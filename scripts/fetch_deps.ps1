@@ -47,3 +47,9 @@ Get-Model 'depth_anything_v2_vits_indoor_dynamic.onnx' `
 Get-Model 'superpoint.onnx' `
   'https://github.com/fabio-sim/LightGlue-ONNX/releases/download/v1.0.0/superpoint.onnx' `
   '234D12C9F523292EFB34E0CA513B011050B0C052700DA9C01787B9356A1138D2'
+
+# LightGlue matcher for SuperPoint (same release; standard attention ops, so it
+# runs on any execution provider). LightGlue weights: Apache-2.0.
+Get-Model 'superpoint_lightglue_fused_cpu.onnx' `
+  'https://github.com/fabio-sim/LightGlue-ONNX/releases/download/v1.0.0/superpoint_lightglue_fused_cpu.onnx' `
+  '4F44F440BC08F71AFC2BA619D33154D395284001C1387B14A3B58A3224F9490E'

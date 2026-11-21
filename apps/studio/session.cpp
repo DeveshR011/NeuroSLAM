@@ -11,6 +11,7 @@
 #include "backend/slam_backend.hpp"
 #include "depth/neural_depth.hpp"
 #include "eval/metrics.hpp"
+#include "features/matcher.hpp"
 #include "features/orb.hpp"
 #include "features/superpoint.hpp"
 #include "io/calibration.hpp"
@@ -113,6 +114,8 @@ struct Session::Run {
   std::optional<OrbExtractor> orb;
   std::optional<SuperPointExtractor> superpoint;
   std::optional<NeuralDepth> depth_net;
+  // One LightGlue session per thread: tracking and the keyframe stage run concurrently.
+  std::optional<LightGlueMatcher> track_lightglue, backend_lightglue;
   std::optional<RgbdOdometry> odometry;
   std::optional<Vocabulary> vocabulary;
   std::optional<SlamBackend> backend;
@@ -297,16 +300,27 @@ void Session::work(SessionConfig cfg) {
     if (cfg.depth == "neural") {
       run->depth_net.emplace(cfg.models / "depth_anything_v2_vits_indoor_dynamic.onnx", cfg.device, run->image_size);
     }
+    if (cfg.matcher == "lightglue") {
+      if (!run->superpoint) throw std::runtime_error("LightGlue matches SuperPoint features: choose SuperPoint");
+      run->track_lightglue.emplace(cfg.models / kLightGlueModelFile, cfg.device, run->image_size, 0.0f, kMaxFeatures);
+      if (cfg.slam) {
+        run->backend_lightglue.emplace(cfg.models / kLightGlueModelFile, cfg.device, run->image_size, 0.0f,
+                                       kMaxFeatures);
+      }
+    } else if (cfg.matcher != "ratio") {
+      throw std::runtime_error("unknown matcher " + cfg.matcher);
+    }
     OdometryParams odometry_params;
     odometry_params.depth_edge_threshold = cfg.depth_edge;
     odometry_params.record_matches = true;
-    run->odometry.emplace(run->camera, odometry_params);
+    run->odometry.emplace(run->camera, odometry_params, run->track_lightglue ? &*run->track_lightglue : nullptr);
     if (cfg.slam) {
       if (cfg.loops) run->vocabulary = app::loadVocabulary(cfg.models / ("vocab_" + cfg.features + ".bin"));
       BackendParams params;
       params.ba_window = cfg.ba_window;
       params.loop_closure = cfg.loops;
-      run->backend.emplace(run->camera, run->vocabulary ? &*run->vocabulary : nullptr, params);
+      run->backend.emplace(run->camera, run->vocabulary ? &*run->vocabulary : nullptr, params,
+                           run->backend_lightglue ? &*run->backend_lightglue : nullptr);
     }
 
     {

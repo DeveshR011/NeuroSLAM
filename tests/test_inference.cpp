@@ -3,12 +3,18 @@
 #include <filesystem>
 #include <iostream>
 #include <optional>
+#include <set>
+#include <span>
+#include <utility>
 
 #include <gtest/gtest.h>
 #include <opencv2/core.hpp>
 
+#include <opencv2/imgproc.hpp>
+
 #include "depth/neural_depth.hpp"
 #include "eval/depth_metrics.hpp"
+#include "features/matcher.hpp"
 #include "features/superpoint.hpp"
 #include "inference/onnx_model.hpp"
 #include "io/tum_dataset.hpp"
@@ -21,16 +27,34 @@ const std::filesystem::path kModels = NEUROSLAM_MODELS_DIR;
 const std::filesystem::path kSequence = std::filesystem::path(NEUROSLAM_DATA_DIR) / "rgbd_dataset_freiburg1_xyz";
 const std::filesystem::path kDepthModel = kModels / "depth_anything_v2_vits_indoor_dynamic.onnx";
 const std::filesystem::path kSuperPoint = kModels / "superpoint.onnx";
+const std::filesystem::path kLightGlue = kModels / "superpoint_lightglue_fused_cpu.onnx";
 
 #define SKIP_IF_MISSING(path) \
   if (!std::filesystem::exists(path)) GTEST_SKIP() << "missing " << (path)
 
 RgbdFrame firstTumFrame() { return loadFrame(openTumSequence(kSequence), 0); }
 
+/// The first fr1/xyz image and a copy shifted by `shift` pixels, as SuperPoint features.
+struct ShiftedPair {
+  Features a, b;
+  std::vector<cv::Point2f> pa, pb;
+};
+ShiftedPair shiftedPair(cv::Point2f shift) {
+  const RgbdFrame frame = firstTumFrame();
+  cv::Mat shifted;
+  const cv::Matx23d M(1, 0, shift.x, 0, 1, shift.y);
+  cv::warpAffine(frame.gray, shifted, M, frame.gray.size());
+  SuperPointExtractor superpoint(kSuperPoint, Device::Cpu, frame.gray.size());
+  ShiftedPair p{superpoint.extract(frame.gray), superpoint.extract(shifted), {}, {}};
+  p.pa = keypointPositions(p.a.keypoints);
+  p.pb = keypointPositions(p.b.keypoints);
+  return p;
+}
+
 }  // namespace
 
 TEST(OnnxModel, DescribesModelInputsAndOutputs) {
-  for (const auto& path : {kSuperPoint, kDepthModel}) {
+  for (const auto& path : {kSuperPoint, kDepthModel, kLightGlue}) {
     SKIP_IF_MISSING(path);
     const OnnxModel model(path, Device::Cpu);
     const std::string description = model.describe();
@@ -105,4 +129,91 @@ TEST(SuperPoint, ExtractsBoundedUnitNormDescriptors) {
   }
   // Highest score first.
   EXPECT_GE(f.keypoints.front().response, f.keypoints.back().response);
+}
+
+TEST(LightGlue, MatchesAShiftedImageCorrectly) {
+  SKIP_IF_MISSING(kSuperPoint);
+  SKIP_IF_MISSING(kLightGlue);
+  SKIP_IF_MISSING(kSequence);
+  const cv::Point2f shift(12.f, -7.f);
+  const ShiftedPair p = shiftedPair(shift);
+  LightGlueMatcher lightglue(kLightGlue, Device::Cpu, {640, 480});
+  const auto matches = lightglue.match({p.pa, p.a.descriptors}, {p.pb, p.b.descriptors});
+  const auto ratio = RatioTestMatcher().match({p.pa, p.a.descriptors}, {p.pb, p.b.descriptors});
+
+  // SuperPoint re-detects a shifted corner up to ~2 px away (integer NMS
+  // positions), so a match is correct within 4 px of the true shift.
+  auto precision = [&](const std::vector<cv::DMatch>& ms) {
+    std::size_t correct = 0;
+    for (const auto& m : ms)
+      if (cv::norm(p.pb[m.trainIdx] - (p.pa[m.queryIdx] + shift)) < 4.0) ++correct;
+    return static_cast<double>(correct) / static_cast<double>(ms.size());
+  };
+  for (const auto& m : matches) {
+    EXPECT_GE(m.distance, 0.f);
+    EXPECT_LE(m.distance, 0.9f);  // score >= 0.1
+  }
+  const auto t = lightglue.lastTiming();
+  std::cout << "LightGlue " << matches.size() << " matches, precision " << precision(matches) << "; ratio test "
+            << ratio.size() << ", precision " << precision(ratio) << "; inference " << t.inference_ms << " ms\n";
+  EXPECT_GT(matches.size(), 400u);
+  EXPECT_GT(precision(matches), 0.98);
+  EXPECT_GE(precision(matches), precision(ratio));
+}
+
+TEST(LightGlue, DirectMLMatchesCpu) {
+  SKIP_IF_MISSING(kSuperPoint);
+  SKIP_IF_MISSING(kLightGlue);
+  SKIP_IF_MISSING(kSequence);
+  const ShiftedPair p = shiftedPair({5.f, 3.f});
+  std::optional<LightGlueMatcher> gpu;
+  try {
+    gpu.emplace(kLightGlue, Device::DirectML, cv::Size(640, 480));
+  } catch (const Ort::Exception& e) {
+    GTEST_SKIP() << "DirectML unavailable: " << e.what();
+  }
+  LightGlueMatcher cpu(kLightGlue, Device::Cpu, {640, 480});
+  const auto a = cpu.match({p.pa, p.a.descriptors}, {p.pb, p.b.descriptors});
+  const auto b = gpu->match({p.pa, p.a.descriptors}, {p.pb, p.b.descriptors});
+  std::set<std::pair<int, int>> in_cpu;
+  for (const auto& m : a) in_cpu.emplace(m.queryIdx, m.trainIdx);
+  std::size_t shared = 0;
+  for (const auto& m : b) shared += in_cpu.count({m.queryIdx, m.trainIdx});
+  EXPECT_GT(static_cast<double>(shared), 0.98 * static_cast<double>(std::max(a.size(), b.size())));
+}
+
+TEST(LightGlue, PaddingToTheStaticSizeKeepsTheMatches) {
+  SKIP_IF_MISSING(kSuperPoint);
+  SKIP_IF_MISSING(kLightGlue);
+  SKIP_IF_MISSING(kSequence);
+  const ShiftedPair p = shiftedPair({9.f, 4.f});
+  // Fewer keypoints than the static size on both sides, and unequal counts.
+  const std::span<const cv::Point2f> pa(p.pa.data(), 900), pb(p.pb.data(), 850);
+  const cv::Mat da = p.a.descriptors.rowRange(0, 900), db = p.b.descriptors.rowRange(0, 850);
+
+  LightGlueMatcher dynamic(kLightGlue, Device::Cpu, {640, 480});
+  LightGlueMatcher padded(kLightGlue, Device::Cpu, {640, 480}, 0.0f, 1000);
+  const auto a = dynamic.match({pa, da}, {pb, db});
+  const auto b = padded.match({pa, da}, {pb, db});
+  std::set<std::pair<int, int>> in_dynamic;
+  for (const auto& m : a) in_dynamic.emplace(m.queryIdx, m.trainIdx);
+  std::size_t shared = 0;
+  for (const auto& m : b) {
+    EXPECT_LT(m.queryIdx, 900);
+    EXPECT_LT(m.trainIdx, 850);
+    shared += in_dynamic.count({m.queryIdx, m.trainIdx});
+  }
+  std::cout << "dynamic " << a.size() << " matches, padded " << b.size() << ", shared " << shared << '\n';
+  EXPECT_GT(static_cast<double>(shared), 0.98 * static_cast<double>(std::max(a.size(), b.size())));
+}
+
+TEST(LightGlue, RejectsOtherModelsAndBinaryDescriptors) {
+  SKIP_IF_MISSING(kSuperPoint);
+  SKIP_IF_MISSING(kLightGlue);
+  EXPECT_THROW(LightGlueMatcher(kSuperPoint, Device::Cpu, {640, 480}), std::runtime_error);
+  LightGlueMatcher lightglue(kLightGlue, Device::Cpu, {640, 480});
+  const std::vector<cv::Point2f> points(10);
+  const cv::Mat orb = cv::Mat::zeros(10, 32, CV_8U);
+  EXPECT_THROW(lightglue.match({points, orb}, {points, orb}), std::invalid_argument);
+  EXPECT_TRUE(lightglue.match({{}, cv::Mat()}, {points, cv::Mat::zeros(10, 256, CV_32F)}).empty());
 }

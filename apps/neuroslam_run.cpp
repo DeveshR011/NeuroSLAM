@@ -9,6 +9,8 @@
 //     --pingpong         replay forward, backward, ... (needs --duration)
 //     --no-pacing        replay as fast as frames load
 //     --features NAME    orb | superpoint                         (default orb)
+//     --matcher NAME     ratio | lightglue (SuperPoint only)      (default ratio)
+//     --backend-matcher NAME  for the backend's keyframe pairs    (default: --matcher)
 //     --depth NAME       sensor | neural; camera input needs neural (default sensor)
 //     --device NAME      cpu | dml                                (default dml)
 //     --models DIR       ONNX models and vocabularies             (default models)
@@ -35,6 +37,7 @@
 #include "app_support.hpp"
 #include "backend/slam_backend.hpp"
 #include "depth/neural_depth.hpp"
+#include "features/matcher.hpp"
 #include "features/orb.hpp"
 #include "features/superpoint.hpp"
 #include "io/calibration.hpp"
@@ -67,6 +70,8 @@ struct Options {
   bool pingpong = false;
   bool pacing = true;
   std::string features = "orb";
+  std::string matcher = "ratio";
+  std::string backend_matcher;  // empty = matcher
   std::string depth = "sensor";
   Device device = Device::DirectML;
   fs::path models = "models";
@@ -96,6 +101,8 @@ Options parseArgs(int argc, char** argv) {
     else if (arg == "--pingpong") o.pingpong = true;
     else if (arg == "--no-pacing") o.pacing = false;
     else if (arg == "--features") o.features = value();
+    else if (arg == "--matcher") o.matcher = value();
+    else if (arg == "--backend-matcher") o.backend_matcher = value();
     else if (arg == "--depth") o.depth = value();
     else if (arg == "--device") o.device = parseDevice(value());
     else if (arg == "--models") o.models = value();
@@ -115,6 +122,12 @@ Options parseArgs(int argc, char** argv) {
   }
   if (o.features != "orb" && o.features != "superpoint") throw std::invalid_argument("--features: orb | superpoint");
   if (o.depth != "sensor" && o.depth != "neural") throw std::invalid_argument("--depth: sensor | neural");
+  if (o.backend_matcher.empty()) o.backend_matcher = o.matcher;
+  for (const auto& m : {o.matcher, o.backend_matcher}) {
+    if (m != "ratio" && m != "lightglue") throw std::invalid_argument("--matcher: ratio | lightglue");
+    if (m == "lightglue" && o.features != "superpoint")
+      throw std::invalid_argument("LightGlue matches SuperPoint features: add --features superpoint");
+  }
   if (o.vocabulary.empty()) o.vocabulary = o.models / ("vocab_" + o.features + ".bin");
   return o;
 }
@@ -159,9 +172,9 @@ int run(const Options& opt) {
     replay.emplace(std::move(sequence), ro);
     capture = [&] { return replay->next(); };
   }
-  std::printf("Config    features=%s depth=%s device=%s backend=%s capture-queue=%zu\n", opt.features.c_str(),
-              opt.depth.c_str(), deviceName(opt.device), !opt.slam ? "off" : opt.loops ? "ba+loops" : "ba",
-              opt.capture_queue);
+  std::printf("Config    features=%s matcher=%s depth=%s device=%s backend=%s capture-queue=%zu\n",
+              opt.features.c_str(), opt.matcher.c_str(), opt.depth.c_str(), deviceName(opt.device),
+              !opt.slam ? "off" : opt.loops ? "ba+loops" : "ba", opt.capture_queue);
 
   // Perception (one thread): optional depth network, then features.
   std::optional<OrbExtractor> orb;
@@ -174,9 +187,17 @@ int run(const Options& opt) {
                       opt.depth_height);
   }
 
+  // Tracking and the backend run on different threads, so each gets its own
+  // LightGlue session (DirectML runs one call at a time per session).
+  std::optional<LightGlueMatcher> track_lightglue, backend_lightglue;
+  if (opt.matcher == "lightglue")
+    track_lightglue.emplace(opt.models / kLightGlueModelFile, opt.device, image_size, 0.0f, kMaxFeatures);
+  if (opt.slam && opt.backend_matcher == "lightglue")
+    backend_lightglue.emplace(opt.models / kLightGlueModelFile, opt.device, image_size, 0.0f, kMaxFeatures);
+
   OdometryParams odometry_params;
   odometry_params.depth_edge_threshold = opt.depth_edge;
-  RgbdOdometry odometry(camera, odometry_params);
+  RgbdOdometry odometry(camera, odometry_params, track_lightglue ? &*track_lightglue : nullptr);
 
   std::optional<Vocabulary> vocabulary;
   std::optional<SlamBackend> backend;
@@ -185,7 +206,8 @@ int run(const Options& opt) {
     BackendParams params;
     params.ba_window = opt.ba_window;
     params.loop_closure = opt.loops;
-    backend.emplace(camera, vocabulary ? &*vocabulary : nullptr, params);
+    backend.emplace(camera, vocabulary ? &*vocabulary : nullptr, params,
+                    backend_lightglue ? &*backend_lightglue : nullptr);
   }
   app::KeyframeClouds clouds;
 
@@ -291,7 +313,8 @@ int main(int argc, char** argv) {
   } catch (const std::invalid_argument& e) {
     std::cerr << "error: " << e.what()
               << "\nusage: neuroslam_run --source tum:DIR|camera:N [--calib FILE] [--fps F] [--duration S]"
-              << " [--pingpong] [--no-pacing] [--features orb|superpoint] [--depth sensor|neural] [--device cpu|dml]"
+              << " [--pingpong] [--no-pacing] [--features orb|superpoint] [--matcher ratio|lightglue]"
+              << " [--backend-matcher ratio|lightglue] [--depth sensor|neural] [--device cpu|dml]"
               << " [--models DIR] [--depth-height N] [--depth-edge R] [--slam] [--ba-window N] [--no-loops]"
               << " [--vocab FILE] [--capture-queue N] [--out FILE] [--map FILE]\n";
     return 2;

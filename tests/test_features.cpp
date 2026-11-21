@@ -6,6 +6,7 @@
 #include <opencv2/imgproc.hpp>
 
 #include "features/features.hpp"
+#include "features/matcher.hpp"
 #include "features/orb.hpp"
 
 using namespace neuroslam;
@@ -60,6 +61,28 @@ TEST(MatchDescriptors, UsesL2ForFloatDescriptors) {
 TEST(MatchDescriptors, RejectsMixedDescriptorTypes) {
   EXPECT_THROW(matchDescriptors(cv::Mat::zeros(5, 32, CV_8U), cv::Mat::zeros(5, 32, CV_32F)),
                std::invalid_argument);
+}
+
+TEST(RatioTestMatcher, MatchesLikeMatchDescriptors) {
+  cv::Mat a(50, 32, CV_8U), b;
+  cv::randu(a, 0, 256);
+  b = a.clone();
+  const std::vector<cv::Point2f> points(50);
+  RatioTestMatcher matcher;
+  const auto matches = matcher.match({points, a}, {points, b});
+  ASSERT_EQ(matches.size(), matchDescriptors(a, b).size());
+  for (const auto& m : matches) EXPECT_EQ(m.queryIdx, m.trainIdx);
+}
+
+TEST(LightGlue, NormalizesKeypointsByHalfTheLongerSide) {
+  const cv::Size size(640, 480);
+  const cv::Point2f centre = normalizeKeypoint({320.f, 240.f}, size);
+  EXPECT_FLOAT_EQ(centre.x, 0.f);
+  EXPECT_FLOAT_EQ(centre.y, 0.f);
+  const cv::Point2f corner = normalizeKeypoint({640.f, 480.f}, size);
+  EXPECT_FLOAT_EQ(corner.x, 1.f);
+  EXPECT_FLOAT_EQ(corner.y, 0.75f);  // the shorter axis spans [-0.75, 0.75]
+  EXPECT_EQ(keypointPositions({cv::KeyPoint(1.f, 2.f, 8.f)}).front(), cv::Point2f(1.f, 2.f));
 }
 
 TEST(OrbExtractor, ProducesOneBinaryDescriptorPerKeypoint) {

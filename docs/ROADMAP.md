@@ -13,6 +13,7 @@ Module names refer to [ARCHITECTURE.md](ARCHITECTURE.md).
 | 5 | Concurrent runtime + live camera | runtime | ✅ done (RGB-D live camera untested) |
 | 6 | Qt6 Perception Studio | apps/studio | ✅ done (webcam path untested in the GUI) |
 | 7 | Experiments + ablations report | scripts, eval | ✅ done (4 sequences, [EXPERIMENTS.md](EXPERIMENTS.md)) |
+| 8 | LightGlue matching | features (LightGlue), odometry, backend | 🔄 code and tests done; 4-sequence experiments running |
 
 **Setup for all results below:** TUM RGB-D `freiburg1_xyz` (792 associated
 frames; from Phase 4 also `freiburg3_long_office_household`, 2,488 frames

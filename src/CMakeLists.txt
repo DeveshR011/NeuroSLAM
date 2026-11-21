@@ -15,7 +15,7 @@ target_link_libraries(neuroslam_io PUBLIC neuroslam::core PRIVATE opencv_imgcode
 neuroslam_module(inference inference/onnx_model.cpp)
 target_link_libraries(neuroslam_inference PUBLIC onnxruntime)
 
-neuroslam_module(features features/features.cpp features/orb.cpp features/superpoint.cpp)
+neuroslam_module(features features/features.cpp features/matcher.cpp features/orb.cpp features/superpoint.cpp)
 target_link_libraries(neuroslam_features PUBLIC neuroslam::core neuroslam::inference opencv_features2d)
 
 neuroslam_module(depth depth/neural_depth.cpp)

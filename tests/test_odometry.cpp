@@ -124,6 +124,31 @@ TEST(RgbdOdometry, ReproducesSyntheticCameraPathWithKeyframes) {
   }
 }
 
+TEST(RgbdOdometry, MatchesThroughAnInjectedMatcherWithKeypointPositions) {
+  // Records what the odometry hands to the matcher, then matches by ratio test.
+  struct RecordingMatcher final : FeatureMatcher {
+    int calls = 0;
+    bool positions_match = true;
+    const std::vector<cv::KeyPoint>* current = nullptr;
+    std::vector<cv::DMatch> match(const MatchInput& a, const MatchInput& b) override {
+      ++calls;
+      positions_match = positions_match && a.points.size() == static_cast<std::size_t>(a.descriptors.rows) &&
+                        b.points.size() == current->size() && b.points.front() == current->front().pt;
+      return RatioTestMatcher().match(a, b);
+    }
+  } matcher;
+  const SyntheticScene scene;
+  RgbdOdometry odometry(kFr1, {}, &matcher);
+  for (std::size_t k = 0; k < kPath.size(); ++k) {
+    const auto [frame, features] = scene.render(kPath[k], k);
+    matcher.current = &features.keypoints;
+    const TrackResult result = odometry.track(frame, features);
+    expectPoseNear(result.T_world_cam, kPath[k], 1e-3);
+  }
+  EXPECT_EQ(matcher.calls, 3);  // every frame after the first
+  EXPECT_TRUE(matcher.positions_match);
+}
+
 TEST(RgbdOdometry, FrameToFrameMakesEveryTrackedFrameAKeyframe) {
   const SyntheticScene scene;
   RgbdOdometry odometry(kFr1, OdometryParams::frameToFrame());

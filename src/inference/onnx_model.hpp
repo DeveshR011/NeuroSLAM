@@ -26,9 +26,18 @@ struct InferenceTiming {
   double postprocess_ms = 0.0;
 };
 
-/// One ONNX Runtime session for a model with a single float input tensor.
+/// A float input tensor that the caller owns (row-major).
+struct TensorInput {
+  float* data = nullptr;
+  std::size_t size = 0;
+  std::vector<std::int64_t> shape;
+};
+
+/// One ONNX Runtime session for a model with float input tensors.
 /// DirectML runs on the high-performance DirectX 12 GPU (the discrete GPU on
 /// hybrid laptops); outputs are returned in CPU memory either way.
+/// DirectML allows only one Run at a time per session, so give each thread
+/// its own model.
 class OnnxModel {
  public:
   using DimensionOverrides = std::vector<std::pair<std::string, std::int64_t>>;
@@ -38,9 +47,15 @@ class OnnxModel {
   /// static, so dynamic-shape exports should always be pinned for the GPU.
   OnnxModel(const std::filesystem::path& path, Device device, const DimensionOverrides& fixed_dims = {});
 
-  /// Runs the model on `input` (NCHW, row-major) and returns all outputs in
-  /// declaration order. `input` must outlive the call.
+  /// Runs a single-input model on `input` (NCHW, row-major) and returns all
+  /// outputs in declaration order. `input` must outlive the call.
   std::vector<Ort::Value> run(std::vector<float>& input, const std::array<std::int64_t, 4>& shape);
+
+  /// Runs the model with one tensor per input, in declaration order.
+  std::vector<Ort::Value> run(const std::vector<TensorInput>& inputs);
+
+  const std::vector<std::string>& inputNames() const { return input_names_; }
+  const std::vector<std::string>& outputNames() const { return output_names_; }
 
   /// Input/output names, element types and shapes (-1 = dynamic).
   std::string describe() const;

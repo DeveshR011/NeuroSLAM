@@ -191,6 +191,11 @@ QWidget* MainWindow::buildControls() {
   features_combo_ = new QComboBox;
   features_combo_->addItem("ORB", "orb");
   features_combo_->addItem("SuperPoint", "superpoint");
+  matcher_combo_ = new QComboBox;
+  matcher_combo_->addItem("Ratio test", "ratio");
+  matcher_combo_->addItem("LightGlue", "lightglue");
+  matcher_combo_->setToolTip("LightGlue matches SuperPoint features only");
+  connect(features_combo_, &QComboBox::currentIndexChanged, this, [this] { updateControls(); });
   depth_combo_ = new QComboBox;
   depth_combo_->addItem("Sensor (Kinect)", "sensor");
   depth_combo_->addItem("Neural (Depth Anything V2)", "neural");
@@ -198,6 +203,7 @@ QWidget* MainWindow::buildControls() {
   device_combo_->addItem("DirectML", "dml");
   device_combo_->addItem("CPU", "cpu");
   perception_layout->addRow("Features", features_combo_);
+  perception_layout->addRow("Matcher", matcher_combo_);
   perception_layout->addRow("Depth", depth_combo_);
   perception_layout->addRow("Device", device_combo_);
   settings->addWidget(perception);
@@ -314,6 +320,7 @@ void MainWindow::applyConfig(const SessionConfig& c) {
   camera_index_->setValue(c.camera_index);
   calibration_edit_->setText(toQt(c.calibration));
   features_combo_->setCurrentIndex(std::max(0, features_combo_->findData(QString::fromStdString(c.features))));
+  matcher_combo_->setCurrentIndex(std::max(0, matcher_combo_->findData(QString::fromStdString(c.matcher))));
   depth_combo_->setCurrentIndex(std::max(0, depth_combo_->findData(QString::fromStdString(c.depth))));
   device_combo_->setCurrentIndex(c.device == Device::Cpu ? 1 : 0);
   backend_combo_->setCurrentIndex(!c.slam ? 0 : c.loops ? 2 : 1);
@@ -329,6 +336,7 @@ SessionConfig MainWindow::readConfig() const {
   c.camera_index = camera_index_->value();
   c.calibration = toPath(calibration_edit_->text());
   c.features = features_combo_->currentData().toString().toStdString();
+  c.matcher = c.features == "superpoint" ? matcher_combo_->currentData().toString().toStdString() : "ratio";
   c.depth = depth_combo_->currentData().toString().toStdString();
   c.device = device_combo_->currentData().toString() == "cpu" ? Device::Cpu : Device::DirectML;
   const QString backend = backend_combo_->currentData().toString();
@@ -349,6 +357,7 @@ void MainWindow::updateControls() {
   calibration_edit_->setEnabled(live);
   pacing_check_->setEnabled(!live);
   depth_combo_->setEnabled(!live);  // the webcam has no depth sensor
+  matcher_combo_->setEnabled(features_combo_->currentData().toString() == "superpoint");
   start_button_->setEnabled(!active);
   pause_button_->setEnabled(s == SessionState::Running || s == SessionState::Paused);
   pause_button_->setText(s == SessionState::Paused ? "Resume" : "Pause");
@@ -373,10 +382,10 @@ void MainWindow::start() {
     return;
   }
   const QString backend = !config.slam ? "off" : config.loops ? "BA + loops" : "BA";
-  log(QString("Start: %1, features %2, depth %3, device %4, backend %5, %6")
+  log(QString("Start: %1, features %2 (%3), depth %4, device %5, backend %6, %7")
           .arg(config.live ? QString("webcam %1").arg(config.camera_index) : toQt(config.dataset.filename()))
-          .arg(QString::fromStdString(config.features), QString::fromStdString(config.depth),
-               QString::fromLatin1(deviceName(config.device)), backend,
+          .arg(QString::fromStdString(config.features), QString::fromStdString(config.matcher),
+               QString::fromStdString(config.depth), QString::fromLatin1(deviceName(config.device)), backend,
                QString(config.every_frame ? "every frame" : "real time (drops allowed)")));
   last_state_ = SessionState::Idle;
   updateControls();
@@ -595,6 +604,7 @@ void MainWindow::saveSession(const QString& path) {
                      {"camera_index", c.camera_index},
                      {"calibration", toQt(c.calibration)},
                      {"features", QString::fromStdString(c.features)},
+                     {"matcher", QString::fromStdString(c.matcher)},
                      {"depth", QString::fromStdString(c.depth)},
                      {"device", deviceName(c.device)},
                      {"models", toQt(c.models)},
@@ -650,6 +660,7 @@ void MainWindow::loadSession(const QString& path) {
   c.camera_index = o["camera_index"].toInt();
   c.calibration = toPath(o["calibration"].toString());
   c.features = o["features"].toString("orb").toStdString();
+  c.matcher = o["matcher"].toString("ratio").toStdString();  // sessions before Phase 8 have none
   c.depth = o["depth"].toString("sensor").toStdString();
   c.device = o["device"].toString() == "cpu" ? Device::Cpu : Device::DirectML;
   c.models = toPath(o["models"].toString("models"));

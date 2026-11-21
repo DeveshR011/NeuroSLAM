@@ -2,7 +2,7 @@
 // telemetry, run controls, map export and session files.
 //
 // Scripted use (all optional):
-//   neuroslam_studio [--dataset DIR] [--features orb|superpoint] [--depth sensor|neural]
+//   neuroslam_studio [--dataset DIR] [--features orb|superpoint] [--matcher ratio|lightglue] [--depth sensor|neural]
 //                    [--device cpu|dml] [--backend off|ba|loops] [--drop-frames] [--no-pacing]
 //                    [--models DIR] [--load-session FILE]
 //                    [--autorun] [--save-session FILE] [--export-map FILE.ply|.pcd]
@@ -84,6 +84,7 @@ int main(int argc, char** argv) {
   parser.addHelpOption();
   const QCommandLineOption dataset(QStringLiteral("dataset"), "TUM sequence directory.", "DIR");
   const QCommandLineOption features(QStringLiteral("features"), "orb | superpoint.", "NAME");
+  const QCommandLineOption matcher(QStringLiteral("matcher"), "ratio | lightglue (SuperPoint only).", "NAME");
   const QCommandLineOption depth(QStringLiteral("depth"), "sensor | neural.", "NAME");
   const QCommandLineOption device(QStringLiteral("device"), "cpu | dml.", "NAME");
   const QCommandLineOption backend(QStringLiteral("backend"), "off | ba | loops.", "MODE");
@@ -96,7 +97,7 @@ int main(int argc, char** argv) {
   const QCommandLineOption export_map(QStringLiteral("export-map"), "Export the map when the run ends.", "FILE");
   const QCommandLineOption screenshot(QStringLiteral("screenshot"), "Save a window screenshot when the run ends.", "FILE");
   const QCommandLineOption quit(QStringLiteral("quit-when-done"), "Exit when the run ends (code 0 if it finished).");
-  parser.addOptions({dataset, features, depth, device, backend, drop_frames, no_pacing, models, load_session, autorun,
+  parser.addOptions({dataset, features, matcher, depth, device, backend, drop_frames, no_pacing, models, load_session, autorun,
                      save_session, export_map, screenshot, quit});
   parser.process(app);
 
@@ -107,6 +108,7 @@ int main(int argc, char** argv) {
   config.dataset = options.project_dir / "data" / "rgbd_dataset_freiburg1_xyz";
   if (parser.isSet(dataset)) config.dataset = fs::absolute(fs::path(parser.value(dataset).toStdWString()));
   if (parser.isSet(features)) config.features = parser.value(features).toStdString();
+  if (parser.isSet(matcher)) config.matcher = parser.value(matcher).toStdString();
   if (parser.isSet(depth)) config.depth = parser.value(depth).toStdString();
   if (parser.isSet(device)) config.device = parser.value(device) == "cpu" ? Device::Cpu : Device::DirectML;
   if (parser.isSet(backend)) {

@@ -31,8 +31,9 @@ class UnionFind {
 
 }  // namespace
 
-SlamBackend::SlamBackend(const CameraIntrinsics& camera, const Vocabulary* vocabulary, const BackendParams& params)
-    : camera_(camera), vocabulary_(vocabulary), params_(params) {}
+SlamBackend::SlamBackend(const CameraIntrinsics& camera, const Vocabulary* vocabulary, const BackendParams& params,
+                         FeatureMatcher* matcher)
+    : camera_(camera), vocabulary_(vocabulary), params_(params), matcher_(matcher) {}
 
 std::optional<Pose> SlamBackend::keyframePose(std::uint64_t id) const {
   const auto it = index_of_.find(id);
@@ -82,7 +83,8 @@ void SlamBackend::addKeyframe(const KeyframeInput& input) {
 
 std::optional<SlamBackend::KeypointMatches> SlamBackend::verifyPair(const Keyframe& older, const Keyframe& newer,
                                                                      int min_inliers) const {
-  const auto matches = matchDescriptors(older.descriptors, newer.descriptors, params_.match_ratio);
+  const auto matches = matcher_ ? matcher_->match({older.pixels, older.descriptors}, {newer.pixels, newer.descriptors})
+                                : matchDescriptors(older.descriptors, newer.descriptors, params_.match_ratio);
   std::vector<cv::Point2f> older_px, newer_px;
   std::vector<double> older_z;
   std::vector<std::pair<int, int>> pairs;

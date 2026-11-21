@@ -9,6 +9,7 @@
 #include "core/frame.hpp"
 #include "core/pose.hpp"
 #include "features/features.hpp"
+#include "features/matcher.hpp"
 #include "odometry/pnp.hpp"
 
 namespace neuroslam {
@@ -74,7 +75,10 @@ struct TrackResult {
 /// moves slowly. On failure the keyframe is kept and the next frame retries.
 class RgbdOdometry {
  public:
-  explicit RgbdOdometry(const CameraIntrinsics& camera, const OdometryParams& params = {});
+  /// `matcher` (not owned, must outlive the odometry) replaces the default
+  /// ratio test (OdometryParams::match_ratio), e.g. with LightGlue.
+  explicit RgbdOdometry(const CameraIntrinsics& camera, const OdometryParams& params = {},
+                        FeatureMatcher* matcher = nullptr);
 
   TrackResult track(const RgbdFrame& frame, const Features& features);
 
@@ -82,14 +86,17 @@ class RgbdOdometry {
   struct Keyframe {
     std::uint64_t id;
     Features features;
+    std::vector<cv::Point2f> points;  // keypoint positions, for the matcher
     cv::Mat depth;
     Pose T_world_cam;
   };
 
   bool needsNewKeyframe(const Pose& T_kf_cur, int inliers) const;
+  Keyframe makeKeyframe(const RgbdFrame& frame, const Features& features, const Pose& T_world_cam) const;
 
   CameraIntrinsics camera_;
   OdometryParams params_;
+  FeatureMatcher* matcher_;
   std::optional<Keyframe> keyframe_;
   Pose last_pose_ = Pose::Identity();
 };

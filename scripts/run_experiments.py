@@ -4,8 +4,8 @@ Runs neuroslam_vo (sequential, the reference for accuracy) once per
 sequence x configuration and keeps its log, trajectory and metrics JSON under
 results/phase7/<sequence>/<config>.*. Existing metrics files are skipped, so
 an interrupted run can be resumed; the repository ships the published metrics,
-so pass --rerun to measure again. Finally runs neuroslam_bench once
-(Experiment 3, CPU vs DirectML inference).
+so pass --rerun to measure again. Finally runs neuroslam_bench (Experiment 3,
+CPU vs DirectML inference; LightGlue in bench_lightglue.log).
 
     python scripts/run_experiments.py [--rerun] [--only fr1_xyz,fr2_xyz] [--configs odo_orb,...]
 
@@ -29,6 +29,7 @@ SEQUENCES = {
 
 SP = ["--features", "superpoint"]
 ORB = ["--features", "orb"]
+LG = ["--matcher", "lightglue"]  # Phase 8: LightGlue instead of the ratio test
 EDGE = ["--depth-edge", "0.02"]
 NET = ["--depth", "neural"]
 SLAM = ["--slam"]
@@ -53,6 +54,13 @@ CONFIGS = {
     "slam_sp_net": SP + NET + SLAM + ["--map-eval"],  # full RGB-only system
     "slam_orb_net": ORB + NET + SLAM,  # - learned features
     "ba_sp_net": SP + NET + BA,  # - loop closure
+    # Phase 8 (Experiment 1c): LightGlue matching for SuperPoint, against the
+    # ratio-test runs odo_sp / slam_sp / odo_sp_net / slam_sp_net above.
+    "odo_sp_lg": SP + LG,
+    "slam_sp_lg": SP + LG + SLAM,  # LightGlue for tracking and the backend
+    "slam_sp_lgt": SP + LG + SLAM + ["--backend-matcher", "ratio"],  # LightGlue for tracking only
+    "odo_sp_lg_net": SP + LG + NET,
+    "slam_sp_lg_net": SP + LG + NET + SLAM + ["--map-eval"],  # mirrors slam_sp_net
 }
 
 
@@ -96,11 +104,16 @@ def main():
             failures += code != 0
             print(f"{key:11s} {config:14s} {seconds:7.1f} s  {status}", flush=True)
 
-    bench_log = args.out / "bench.log"
-    if not args.no_bench and (args.rerun or not bench_log.exists()):
-        code, seconds = run([args.bin / "neuroslam_bench.exe", args.data / SEQUENCES["fr1_desk"]], bench_log)
+    # Phase 7 inference benchmark, and LightGlue's (Phase 8) in its own log.
+    benches = [("bench.log", ["--only", "superpoint,depth-v2-s"]),
+               ("bench_lightglue.log", ["--only", "lightglue,lightglue-dyn"])]
+    for name, only in benches:
+        bench_log = args.out / name
+        if args.no_bench or (bench_log.exists() and not args.rerun):
+            continue
+        code, seconds = run([args.bin / "neuroslam_bench.exe", args.data / SEQUENCES["fr1_desk"], *only], bench_log)
         failures += code != 0
-        print(f"bench {seconds:.1f} s {'ok' if code == 0 else 'FAILED'}", flush=True)
+        print(f"{name} {seconds:.1f} s {'ok' if code == 0 else 'FAILED'}", flush=True)
     return 1 if failures else 0
 
 

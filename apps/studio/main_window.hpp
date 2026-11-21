@@ -89,6 +89,7 @@ class MainWindow : public QMainWindow {
   QSpinBox* camera_index_ = nullptr;
   QLineEdit* calibration_edit_ = nullptr;
   QComboBox* features_combo_ = nullptr;
+  QComboBox* matcher_combo_ = nullptr;
   QComboBox* depth_combo_ = nullptr;
   QComboBox* device_combo_ = nullptr;
   QComboBox* backend_combo_ = nullptr;

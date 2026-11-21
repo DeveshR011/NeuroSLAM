@@ -1,4 +1,5 @@
-"""Builds the Phase 7 report from results/phase7 (see run_experiments.py).
+"""Builds the Phase 7 report (and Phase 8's LightGlue results) from results/phase7
+(see run_experiments.py).
 
 Writes the tables between the GENERATED markers of docs/EXPERIMENTS.md (text
 outside the markers is kept) and the figures to docs/figures/.
@@ -40,7 +41,23 @@ CONFIGS = {
     "slam_sp_net": ("**Full RGB-only**: SuperPoint + network depth, BA + loops", "net"),
     "slam_orb_net": ("ORB + network depth, BA + loops", "net"),
     "ba_sp_net": ("SuperPoint + network depth, BA only", "net"),
+    # Phase 8: LightGlue matching instead of the ratio test.
+    "odo_sp_lg": ("SuperPoint + LightGlue, odometry", "kinect"),
+    "slam_sp_lgt": ("SuperPoint + LightGlue (tracking only), BA + loops", "kinect"),
+    "slam_sp_lg": ("SuperPoint + LightGlue, BA + loops", "kinect"),
+    "odo_sp_lg_net": ("SuperPoint + LightGlue + network depth, odometry", "net"),
+    "slam_sp_lg_net": ("SuperPoint + LightGlue + network depth, BA + loops", "net"),
 }
+
+# Experiment 1c: each system with the ratio test (first, the baseline) and LightGlue.
+MATCHER_GROUPS = [
+    ("Odometry, Kinect depth (SE(3))", "ate_m", [("ratio test", "odo_sp"), ("LightGlue", "odo_sp_lg")]),
+    ("BA + loops, Kinect depth (SE(3))", "ate_m",
+     [("ratio test", "slam_sp"), ("LightGlue in tracking only", "slam_sp_lgt"), ("LightGlue", "slam_sp_lg")]),
+    ("Odometry, network depth (Sim(3))", "ate_sim3_m", [("ratio test", "odo_sp_net"), ("LightGlue", "odo_sp_lg_net")]),
+    ("BA + loops, network depth (Sim(3))", "ate_sim3_m",
+     [("ratio test", "slam_sp_net"), ("LightGlue", "slam_sp_lg_net")]),
+]
 
 # Reference palette (dataviz skill, light mode): categorical slots in fixed order.
 SURFACE, TEXT, TEXT2, GRID = "#fcfcfb", "#0b0b0b", "#52514e", "#e4e3df"
@@ -132,6 +149,41 @@ def exp1_table(data):
     return table(header, rows)
 
 
+def exp1c_table(data):
+    header = ["Sequence", "Features + matcher", "Correspondences / frame", "Inliers / frame", "Inlier share",
+              "ATE SE(3)", "RPE trans / rot (per s)", "Tracking p50 / p95"]
+    rows = []
+    for seq in SEQUENCES:
+        for cfg, name in [("odo_orb", "ORB + ratio test"), ("odo_sp", "SuperPoint + ratio test"),
+                          ("odo_sp_lg", "SuperPoint + LightGlue")]:
+            m = data.get((seq, cfg))
+            if not m:
+                continue
+            f, track = m["final"], m["latency_ms"]["track"]
+            share = m["inliers"] / m["correspondences"] if m["correspondences"] else 0.0
+            rows.append([SEQ_LABEL[seq], name, f"{m['correspondences']:.0f}", f"{m['inliers']:.0f}", f"{share:.0%}",
+                         f"{100 * f['ate_m']:.2f} cm", f"{100 * f['rpe_trans_m']:.2f} cm / {f['rpe_rot_deg']:.2f}°",
+                         f"{track['p50']:.1f} / {track['p95']:.1f} ms"])
+    return table(header, rows)
+
+
+def matcher_table(data):
+    header = ["System (SuperPoint)", "Matcher"] + [SEQ_LABEL[s] for s in SEQUENCES] + \
+             ["Mean", "Change vs ratio test", "ms / frame"]
+    rows = []
+    for system, key, variants in MATCHER_GROUPS:
+        base = [100 * data[(s, variants[0][1])]["final"][key] if (s, variants[0][1]) in data else None
+                for s in SEQUENCES]
+        for i, (matcher, cfg) in enumerate(variants):
+            vals = [100 * data[(s, cfg)]["final"][key] if (s, cfg) in data else None for s in SEQUENCES]
+            ratios = [v / b for v, b in zip(vals, base) if v is not None and b]
+            change = "–" if i == 0 or not ratios else f"{100 * (math.prod(ratios) ** (1 / len(ratios)) - 1):+.0f}%"
+            times = [processing_ms(data[(s, cfg)]) for s in SEQUENCES if (s, cfg) in data]
+            rows.append([system if i == 0 else "", matcher] + [fmt(v) for v in vals] +
+                        [fmt(mean(vals)), change, fmt(mean(times), 1)])
+    return table(header, rows)
+
+
 def exp2_table(data):
     header = ["Sequence", "AbsRel raw", "δ<1.25 raw", "AbsRel scaled", "δ<1.25 scaled", "Median scale",
               "ORB + net ATE SE(3) / Sim(3) (scale)", "SuperPoint + net ATE SE(3) / Sim(3) (scale)"]
@@ -156,9 +208,11 @@ def exp2_table(data):
 
 def exp3_tables(data):
     rows = []
-    bench = RESULTS / "bench.log"
-    if bench.exists():
-        pattern = re.compile(r"^(\S+)\s+(cpu|dml)\s+(\d+x\d+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)")
+    pattern = re.compile(r"^(\S+)\s+(cpu|dml)\s+(\d+x\d+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)")
+    # bench.log: Phase 7 (images); bench_lightglue.log: Phase 8 (input = keypoints per image).
+    for bench in [RESULTS / "bench.log", RESULTS / "bench_lightglue.log"]:
+        if not bench.exists():
+            continue
         found = {}
         for line in bench.read_text(encoding="utf-8").splitlines():
             g = pattern.match(line)
@@ -167,19 +221,25 @@ def exp3_tables(data):
         for (model, size) in dict.fromkeys((k[0], k[1]) for k in found):
             cpu, dml = found.get((model, size, "cpu")), found.get((model, size, "dml"))
             if cpu and dml:
-                rows.append([model, size, f"{cpu[0]:.1f} / {cpu[1]:.1f} ms", f"{dml[0]:.1f} / {dml[1]:.1f} ms",
+                label = size + " keypoints" if model.startswith("lightglue") else size
+                rows.append([model, label, f"{cpu[0]:.1f} / {cpu[1]:.1f} ms", f"{dml[0]:.1f} / {dml[1]:.1f} ms",
                              f"{cpu[0] / dml[0]:.0f}×"])
     bench_table = table(["Model", "Input", "CPU p50 / p95", "DirectML p50 / p95", "Speed-up"], rows) if rows else \
         "_bench.log missing_"
     seq_rows = []
+
+    def p50_p95(m, key):
+        s = m["latency_ms"].get(key) if m else None
+        return f"{s['p50']:.1f} / {s['p95']:.1f} ms" if s and num(s["n"]) else "–"
+
     for seq in SEQUENCES:
-        sp, net = data.get((seq, "odo_sp")), data.get((seq, "odo_sp_net"))
+        sp, net, lg = data.get((seq, "odo_sp")), data.get((seq, "odo_sp_net")), data.get((seq, "odo_sp_lg"))
         if not sp or not net:
             continue
-        lat_sp, lat_net = sp["latency_ms"], net["latency_ms"]
-        seq_rows.append([SEQ_LABEL[seq], f"{lat_sp['extract_inference']['p50']:.1f} / {lat_sp['extract_inference']['p95']:.1f} ms",
-                         f"{lat_net['depth_inference']['p50']:.1f} / {lat_net['depth_inference']['p95']:.1f} ms"])
-    seq_table = table(["Sequence", "SuperPoint inference p50 / p95", "Depth inference (518×392) p50 / p95"], seq_rows)
+        seq_rows.append([SEQ_LABEL[seq], p50_p95(sp, "extract_inference"), p50_p95(net, "depth_inference"),
+                         p50_p95(lg, "match_inference")])
+    seq_table = table(["Sequence", "SuperPoint inference p50 / p95", "Depth inference (518×392) p50 / p95",
+                       "LightGlue inference (1000 keypoints) p50 / p95"], seq_rows)
     return bench_table, seq_table
 
 
@@ -200,7 +260,8 @@ def map_table(data):
     header = ["Sequence", "System", "Map", "Points", "Mean error", "p90 error", "> 5 cm", "Completeness (5 cm)"]
     rows = []
     for seq in SEQUENCES:
-        for cfg, system in [("slam_sp_edge", "RGB-D (SE(3))"), ("slam_sp_net", "RGB-only (Sim(3))")]:
+        for cfg, system in [("slam_sp_edge", "RGB-D (SE(3))"), ("slam_sp_net", "RGB-only (Sim(3))"),
+                            ("slam_sp_lg_net", "RGB-only + LightGlue (Sim(3))")]:
             m = data.get((seq, cfg))
             if not m or "map" not in m:
                 continue
@@ -215,7 +276,8 @@ def map_table(data):
 def loop_table(data):
     header = ["Configuration"] + [SEQ_LABEL[s] for s in SEQUENCES]
     rows = []
-    for cfg in ["slam_sp_edge", "slam_orb_edge", "slam_sp", "slam_sp_net", "slam_orb_net"]:
+    for cfg in ["slam_sp_edge", "slam_orb_edge", "slam_sp", "slam_sp_lgt", "slam_sp_lg", "slam_sp_net",
+                "slam_orb_net", "slam_sp_lg_net"]:
         cells = []
         for seq in SEQUENCES:
             m = data.get((seq, cfg))
@@ -243,15 +305,25 @@ def style(ax):
     ax.set_axisbelow(True)
 
 
-def figure_ablation(data, path):
-    panels = [
-        ("RGB-D (Kinect depth): ATE SE(3), cm", "ate_m",
-         [("Odometry", "odo_sp_edge"), ("+ local BA", "ba_sp_edge"), ("+ loop closure (full)", "slam_sp_edge"),
-          ("Full, ORB features", "slam_orb_edge")]),
-        ("RGB only (network depth): ATE Sim(3), cm", "ate_sim3_m",
-         [("Odometry", "odo_sp_net"), ("+ local BA", "ba_sp_net"), ("+ loop closure (full)", "slam_sp_net"),
-          ("Full, ORB features", "slam_orb_net")]),
-    ]
+ABLATION_PANELS = [
+    ("RGB-D (Kinect depth): ATE SE(3), cm", "ate_m",
+     [("Odometry", "odo_sp_edge"), ("+ local BA", "ba_sp_edge"), ("+ loop closure (full)", "slam_sp_edge"),
+      ("Full, ORB features", "slam_orb_edge")]),
+    ("RGB only (network depth): ATE Sim(3), cm", "ate_sim3_m",
+     [("Odometry", "odo_sp_net"), ("+ local BA", "ba_sp_net"), ("+ loop closure (full)", "slam_sp_net"),
+      ("Full, ORB features", "slam_orb_net")]),
+]
+MATCHER_PANELS = [
+    ("SuperPoint, Kinect depth: ATE SE(3), cm", "ate_m",
+     [("Odometry, ratio test", "odo_sp"), ("Odometry, LightGlue", "odo_sp_lg"),
+      ("BA + loops, ratio test", "slam_sp"), ("BA + loops, LightGlue", "slam_sp_lg")]),
+    ("SuperPoint, network depth: ATE Sim(3), cm", "ate_sim3_m",
+     [("Odometry, ratio test", "odo_sp_net"), ("Odometry, LightGlue", "odo_sp_lg_net"),
+      ("BA + loops, ratio test", "slam_sp_net"), ("BA + loops, LightGlue", "slam_sp_lg_net")]),
+]
+
+
+def figure_ablation(data, path, panels=ABLATION_PANELS):
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.2), facecolor=SURFACE)
     for ax, (title, key, series) in zip(axes, panels):
         style(ax)
@@ -278,6 +350,8 @@ SHORT = {
     "slam_sp_edge": "SP+edge full", "slam_orb_edge": "ORB+edge full", "ba_sp_edge": "SP+edge BA",
     "slam_sp": "SP full", "odo_orb_net": "ORB+net odo", "odo_sp_net": "SP+net odo", "slam_sp_net": "SP+net full",
     "slam_orb_net": "ORB+net full", "ba_sp_net": "SP+net BA",
+    "odo_sp_lg": "SP+LG odo", "slam_sp_lgt": "SP+LG track full", "slam_sp_lg": "SP+LG full",
+    "odo_sp_lg_net": "SP+LG+net odo", "slam_sp_lg_net": "SP+LG+net full",
 }
 # Points that land on top of each other in the scatter get their labels pushed apart.
 LABEL_OFFSET = {"ORB odo": (-6, 6, "right"), "ORB+edge odo": (-6, -12, "right"), "SP full": (-6, -12, "right")}
@@ -314,7 +388,7 @@ def figure_latency_accuracy(data, path):
 
 
 def figure_breakdown(data, path, seq="fr3_office"):
-    cfgs = ["odo_orb", "odo_sp", "slam_orb_edge", "slam_sp_edge", "odo_sp_net", "slam_sp_net"]
+    cfgs = ["odo_orb", "odo_sp", "odo_sp_lg", "slam_orb_edge", "slam_sp_edge", "odo_sp_net", "slam_sp_net"]
     cfgs = [c for c in cfgs if (seq, c) in data]
     stages = ["depth network", "features", "tracking", "backend", "map"]
     fig, ax = plt.subplots(figsize=(8.5, 3.8), facecolor=SURFACE)
@@ -346,6 +420,7 @@ def main():
     figure_ablation(data, FIGURES / "ablation_ate.png")
     figure_latency_accuracy(data, FIGURES / "latency_vs_accuracy.png")
     figure_breakdown(data, FIGURES / "latency_breakdown.png")
+    figure_ablation(data, FIGURES / "matcher_ate.png", MATCHER_PANELS)
 
     frames = {s: int(data[(s, "odo_orb")]["frames"]) for s in SEQUENCES if (s, "odo_orb") in data}
     bench_table, seq_table = exp3_tables(data)
@@ -379,6 +454,21 @@ processing time without disk loading, averaged over the sequences.
 ### Experiment 1 / 1b: ORB vs SuperPoint, depth-edge filter (Kinect depth, odometry)
 {exp1_table(data)}
 
+### Experiment 1c (Phase 8): LightGlue vs the ratio test (SuperPoint)
+Same features and settings; only the matcher changes. "LightGlue in tracking
+only" keeps the ratio test for the backend's window and loop verification.
+"Change vs ratio test" is the geometric mean over sequences of ATE / ATE(ratio) − 1.
+
+{matcher_table(data)}
+
+![ATE with the ratio test and LightGlue](figures/matcher_ate.png)
+
+Odometry with Kinect depth, per sequence. Correspondences are matches with
+valid depth that reach PnP; inliers survive RANSAC. Tracking time includes
+matching (LightGlue inference for the LightGlue rows).
+
+{exp1c_table(data)}
+
 ### Experiment 2: Network depth vs Kinect (Depth Anything V2-S metric indoor, 518×392)
 Depth scores are the mean over all frames of each sequence; "scaled" is after
 one median scale factor per frame. The ATE columns are RGB-only odometry.
@@ -387,7 +477,9 @@ one median scale factor per frame. The ATE columns are RGB-only odometry.
 
 ### Experiment 3: CPU vs DirectML inference
 `neuroslam_bench` (50 iterations on the first fr1/desk frame; the inputs are fixed-size, so the numbers
-do not depend on the sequence):
+do not depend on the sequence). LightGlue matches that frame with frame 10, 1000 SuperPoint keypoints
+each: `lightglue` is the session the apps use (both keypoint counts pinned to 1000, shorter lists
+padded), `lightglue-dyn` the same model with dynamic shapes:
 
 {bench_table}
 

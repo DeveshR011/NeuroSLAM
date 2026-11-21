@@ -15,6 +15,7 @@
 #include "core/latency.hpp"
 #include "core/pose.hpp"
 #include "features/features.hpp"
+#include "features/matcher.hpp"
 #include "odometry/pnp.hpp"
 #include "odometry/rgbd_odometry.hpp"
 
@@ -75,7 +76,10 @@ struct BackendTiming {
 class SlamBackend {
  public:
   /// `vocabulary` may be null (no loop closure); it must outlive the backend.
-  SlamBackend(const CameraIntrinsics& camera, const Vocabulary* vocabulary, const BackendParams& params = {});
+  /// `matcher` (not owned, may be null) replaces the ratio test
+  /// (BackendParams::match_ratio) for window and loop matching.
+  SlamBackend(const CameraIntrinsics& camera, const Vocabulary* vocabulary, const BackendParams& params = {},
+              FeatureMatcher* matcher = nullptr);
 
   void addKeyframe(const KeyframeInput& keyframe);
 
@@ -116,6 +120,7 @@ class SlamBackend {
   CameraIntrinsics camera_;
   const Vocabulary* vocabulary_;
   BackendParams params_;
+  FeatureMatcher* matcher_;
 
   std::vector<Keyframe> keyframes_;
   std::unordered_map<std::uint64_t, int> index_of_;
