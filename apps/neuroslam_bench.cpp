@@ -2,9 +2,10 @@
 //
 //   neuroslam_bench <tum_sequence_dir> [--models DIR] [--iterations N] [--only NAME,...]
 //
-// Models: superpoint, lightglue (static 1000-keypoint session, as the apps use
-// it), lightglue-dyn (dynamic shapes), depth-v2-s. LightGlue matches the first
-// frame with frame 10, with the SuperPoint keypoints of each (at most 1000).
+// Models: superpoint, lightglue (static session pinned to the keypoint cap, as
+// the apps use it; caps 1000, 512 and 256), lightglue-dyn (dynamic shapes, cap
+// 1000), depth-v2-s. LightGlue matches the first frame with frame 10, with the
+// SuperPoint keypoints of each (at most the cap).
 //
 // Runs every model/device/input-size combination on the sequence's first
 // frame: 5 untimed warm-up calls, then N timed calls (default 50). Reports the
@@ -76,19 +77,24 @@ int main(int argc, char** argv) {
           return superpoint.lastTiming();
         });
       }
-      if (fs::exists(lightglue_model)) {
-        // Input = keypoints per image (the "size" column), at most 1000 each as in tracking.
-        const Features a = superpoint.extract(frame.gray), b = superpoint.extract(later.gray);
-        const auto pa = keypointPositions(a.keypoints), pb = keypointPositions(b.keypoints);
-        // "lightglue" = the static 1000-keypoint session the apps use; "lightglue-dyn" = dynamic shapes.
-        for (const int pinned : {1000, 0}) {
-          if (!wanted(pinned ? "lightglue" : "lightglue-dyn")) continue;
-          LightGlueMatcher lightglue(lightglue_model, device, frame.gray.size(), 0.0f, pinned);
-          bench(pinned ? "lightglue" : "lightglue-dyn", deviceName(device),
-                {static_cast<int>(pa.size()), static_cast<int>(pb.size())}, iterations, [&] {
-                  lightglue.match({pa, a.descriptors}, {pb, b.descriptors});
-                  return lightglue.lastTiming();
-                });
+      if (fs::exists(lightglue_model) && (wanted("lightglue") || wanted("lightglue-dyn"))) {
+        // Input = keypoints per image (the "size" column), at most the cap each, as in tracking with
+        // --max-features. "lightglue" = the session the apps use, pinned to the cap; "lightglue-dyn" =
+        // dynamic shapes (default cap only).
+        for (const int cap : {1000, 512, 256}) {
+          SuperPointExtractor capped(models / "superpoint.onnx", device, frame.gray.size(), cap);
+          const Features a = capped.extract(frame.gray), b = capped.extract(later.gray);
+          const auto pa = keypointPositions(a.keypoints), pb = keypointPositions(b.keypoints);
+          for (const int pinned : {cap, 0}) {
+            const char* name = pinned ? "lightglue" : "lightglue-dyn";
+            if (!wanted(name) || (!pinned && cap != 1000)) continue;
+            LightGlueMatcher lightglue(lightglue_model, device, frame.gray.size(), 0.0f, pinned);
+            bench(name, deviceName(device), {static_cast<int>(pa.size()), static_cast<int>(pb.size())}, iterations,
+                  [&] {
+                    lightglue.match({pa, a.descriptors}, {pb, b.descriptors});
+                    return lightglue.lastTiming();
+                  });
+          }
         }
       }
       for (const int height : {392, 518}) {

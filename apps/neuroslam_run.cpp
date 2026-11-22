@@ -11,6 +11,7 @@
 //     --features NAME    orb | superpoint                         (default orb)
 //     --matcher NAME     ratio | lightglue (SuperPoint only)      (default ratio)
 //     --backend-matcher NAME  for the backend's keyframe pairs    (default: --matcher)
+//     --max-features N   keypoints per frame; LightGlue's static size (default 1000)
 //     --depth NAME       sensor | neural; camera input needs neural (default sensor)
 //     --device NAME      cpu | dml                                (default dml)
 //     --models DIR       ONNX models and vocabularies             (default models)
@@ -59,7 +60,6 @@ using app::printStage;
 
 namespace {
 
-constexpr int kMaxFeatures = 1000;
 constexpr double kMapVoxelM = 0.01;
 
 struct Options {
@@ -72,6 +72,7 @@ struct Options {
   std::string features = "orb";
   std::string matcher = "ratio";
   std::string backend_matcher;  // empty = matcher
+  int max_features = 1000;
   std::string depth = "sensor";
   Device device = Device::DirectML;
   fs::path models = "models";
@@ -103,6 +104,7 @@ Options parseArgs(int argc, char** argv) {
     else if (arg == "--features") o.features = value();
     else if (arg == "--matcher") o.matcher = value();
     else if (arg == "--backend-matcher") o.backend_matcher = value();
+    else if (arg == "--max-features") o.max_features = std::stoi(value());
     else if (arg == "--depth") o.depth = value();
     else if (arg == "--device") o.device = parseDevice(value());
     else if (arg == "--models") o.models = value();
@@ -122,6 +124,7 @@ Options parseArgs(int argc, char** argv) {
   }
   if (o.features != "orb" && o.features != "superpoint") throw std::invalid_argument("--features: orb | superpoint");
   if (o.depth != "sensor" && o.depth != "neural") throw std::invalid_argument("--depth: sensor | neural");
+  if (o.max_features < 1) throw std::invalid_argument("--max-features must be positive");
   if (o.backend_matcher.empty()) o.backend_matcher = o.matcher;
   for (const auto& m : {o.matcher, o.backend_matcher}) {
     if (m != "ratio" && m != "lightglue") throw std::invalid_argument("--matcher: ratio | lightglue");
@@ -172,16 +175,16 @@ int run(const Options& opt) {
     replay.emplace(std::move(sequence), ro);
     capture = [&] { return replay->next(); };
   }
-  std::printf("Config    features=%s matcher=%s depth=%s device=%s backend=%s capture-queue=%zu\n",
-              opt.features.c_str(), opt.matcher.c_str(), opt.depth.c_str(), deviceName(opt.device),
+  std::printf("Config    features=%s max-features=%d matcher=%s depth=%s device=%s backend=%s capture-queue=%zu\n",
+              opt.features.c_str(), opt.max_features, opt.matcher.c_str(), opt.depth.c_str(), deviceName(opt.device),
               !opt.slam ? "off" : opt.loops ? "ba+loops" : "ba", opt.capture_queue);
 
   // Perception (one thread): optional depth network, then features.
   std::optional<OrbExtractor> orb;
   std::optional<SuperPointExtractor> superpoint;
   std::optional<NeuralDepth> depth_net;
-  if (opt.features == "orb") orb.emplace(kMaxFeatures);
-  else superpoint.emplace(opt.models / "superpoint.onnx", opt.device, image_size, kMaxFeatures);
+  if (opt.features == "orb") orb.emplace(opt.max_features);
+  else superpoint.emplace(opt.models / "superpoint.onnx", opt.device, image_size, opt.max_features);
   if (opt.depth == "neural") {
     depth_net.emplace(opt.models / "depth_anything_v2_vits_indoor_dynamic.onnx", opt.device, image_size,
                       opt.depth_height);
@@ -191,9 +194,9 @@ int run(const Options& opt) {
   // LightGlue session (DirectML runs one call at a time per session).
   std::optional<LightGlueMatcher> track_lightglue, backend_lightglue;
   if (opt.matcher == "lightglue")
-    track_lightglue.emplace(opt.models / kLightGlueModelFile, opt.device, image_size, 0.0f, kMaxFeatures);
+    track_lightglue.emplace(opt.models / kLightGlueModelFile, opt.device, image_size, 0.0f, opt.max_features);
   if (opt.slam && opt.backend_matcher == "lightglue")
-    backend_lightglue.emplace(opt.models / kLightGlueModelFile, opt.device, image_size, 0.0f, kMaxFeatures);
+    backend_lightglue.emplace(opt.models / kLightGlueModelFile, opt.device, image_size, 0.0f, opt.max_features);
 
   OdometryParams odometry_params;
   odometry_params.depth_edge_threshold = opt.depth_edge;
@@ -314,7 +317,7 @@ int main(int argc, char** argv) {
     std::cerr << "error: " << e.what()
               << "\nusage: neuroslam_run --source tum:DIR|camera:N [--calib FILE] [--fps F] [--duration S]"
               << " [--pingpong] [--no-pacing] [--features orb|superpoint] [--matcher ratio|lightglue]"
-              << " [--backend-matcher ratio|lightglue] [--depth sensor|neural] [--device cpu|dml]"
+              << " [--backend-matcher ratio|lightglue] [--max-features N] [--depth sensor|neural] [--device cpu|dml]"
               << " [--models DIR] [--depth-height N] [--depth-edge R] [--slam] [--ba-window N] [--no-loops]"
               << " [--vocab FILE] [--capture-queue N] [--out FILE] [--map FILE]\n";
     return 2;

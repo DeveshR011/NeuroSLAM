@@ -1,0 +1,102 @@
+{
+  "sequence": "rgbd_dataset_freiburg1_desk",
+  "features": "superpoint",
+  "depth": "sensor",
+  "matcher": "ratio",
+  "backend_matcher": "none",
+  "max_features": 512,
+  "device": "dml",
+  "depth_edge": 0,
+  "tracking": "keyframe",
+  "backend": "off",
+  "frames": 573,
+  "lost": 0,
+  "keyframes": 132,
+  "correspondences": 296.879581,
+  "inliers": 214.155323,
+  "loops": 0,
+  "fps": 17.8740454,
+  "latency_ms": {
+    "load": {
+      "mean": 32.2946592,
+      "p50": 32.0264,
+      "p95": 41.3433,
+      "max": 56.0162,
+      "n": 573
+    },
+    "depth": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "depth_inference": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "extract": {
+      "mean": 16.8287576,
+      "p50": 16.5789,
+      "p95": 19.6126,
+      "max": 46.8481,
+      "n": 573
+    },
+    "extract_inference": {
+      "mean": 16.5014562,
+      "p50": 16.2623,
+      "p95": 19.2266,
+      "max": 46.2903,
+      "n": 573
+    },
+    "track": {
+      "mean": 6.73256126,
+      "p50": 5.1668,
+      "p95": 15.9325,
+      "max": 24.1789,
+      "n": 573
+    },
+    "backend_per_kf": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "map_per_kf": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "total": {
+      "mean": 55.855978,
+      "p50": 54.5489,
+      "p95": 71.7796,
+      "max": 91.3013,
+      "n": 573
+    }
+  },
+  "odometry": {
+    "ate_m": 0.0648100138,
+    "ate_max_m": 0.148694975,
+    "ate_sim3_m": 0.0630395507,
+    "sim3_scale": 1.01761556,
+    "rpe_trans_m": 0.0345525433,
+    "rpe_rot_deg": 2.04708991,
+    "pairs": 573
+  },
+  "final": {
+    "ate_m": 0.0648100138,
+    "ate_max_m": 0.148694975,
+    "ate_sim3_m": 0.0630395507,
+    "sim3_scale": 1.01761556,
+    "rpe_trans_m": 0.0345525433,
+    "rpe_rot_deg": 2.04708991,
+    "pairs": 573
+  }
+}

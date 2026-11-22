@@ -30,6 +30,7 @@ SEQUENCES = {
 SP = ["--features", "superpoint"]
 ORB = ["--features", "orb"]
 LG = ["--matcher", "lightglue"]  # Phase 8: LightGlue instead of the ratio test
+CAP512 = ["--max-features", "512"]  # Phase 8: half the keypoints (LightGlue's static size follows)
 EDGE = ["--depth-edge", "0.02"]
 NET = ["--depth", "neural"]
 SLAM = ["--slam"]
@@ -61,6 +62,13 @@ CONFIGS = {
     "slam_sp_lgt": SP + LG + SLAM + ["--backend-matcher", "ratio"],  # LightGlue for tracking only
     "odo_sp_lg_net": SP + LG + NET,
     "slam_sp_lg_net": SP + LG + NET + SLAM + ["--map-eval"],  # mirrors slam_sp_net
+    # Phase 8 follow-up: LightGlue only in the backend, and a 512-keypoint cap. The ratio-test runs
+    # at the same cap separate the effect of the cap from that of the matcher.
+    "slam_sp_lgb": SP + SLAM + ["--backend-matcher", "lightglue"],
+    "odo_sp_512": SP + CAP512,
+    "odo_sp_lg_512": SP + LG + CAP512,
+    "slam_sp_512": SP + SLAM + CAP512,
+    "slam_sp_lg_512": SP + LG + SLAM + CAP512,
 }
 
 

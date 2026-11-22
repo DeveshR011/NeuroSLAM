@@ -1,0 +1,102 @@
+{
+  "sequence": "rgbd_dataset_freiburg3_long_office_household",
+  "features": "superpoint",
+  "depth": "sensor",
+  "matcher": "ratio",
+  "backend_matcher": "none",
+  "max_features": 512,
+  "device": "dml",
+  "depth_edge": 0,
+  "tracking": "keyframe",
+  "backend": "off",
+  "frames": 2488,
+  "lost": 0,
+  "keyframes": 248,
+  "correspondences": 330.852894,
+  "inliers": 250.446945,
+  "loops": 0,
+  "fps": 19.6264692,
+  "latency_ms": {
+    "load": {
+      "mean": 30.8328277,
+      "p50": 30.1815,
+      "p95": 37.6646,
+      "max": 65.5142,
+      "n": 2488
+    },
+    "depth": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "depth_inference": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "extract": {
+      "mean": 15.1822137,
+      "p50": 15.3826,
+      "p95": 17.9737,
+      "max": 51.0974,
+      "n": 2488
+    },
+    "extract_inference": {
+      "mean": 14.9587036,
+      "p50": 15.1778,
+      "p95": 17.701,
+      "max": 50.4756,
+      "n": 2488
+    },
+    "track": {
+      "mean": 4.80386093,
+      "p50": 4.2417,
+      "p95": 8.3921,
+      "max": 22.5674,
+      "n": 2488
+    },
+    "backend_per_kf": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "map_per_kf": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "total": {
+      "mean": 50.8189024,
+      "p50": 50.2846,
+      "p95": 61.6498,
+      "max": 86.8605,
+      "n": 2488
+    }
+  },
+  "odometry": {
+    "ate_m": 0.104049772,
+    "ate_max_m": 0.209782676,
+    "ate_sim3_m": 0.101238317,
+    "sim3_scale": 0.98849298,
+    "rpe_trans_m": 0.014257207,
+    "rpe_rot_deg": 0.627672869,
+    "pairs": 2486
+  },
+  "final": {
+    "ate_m": 0.104049772,
+    "ate_max_m": 0.209782676,
+    "ate_sim3_m": 0.101238317,
+    "sim3_scale": 0.98849298,
+    "rpe_trans_m": 0.014257207,
+    "rpe_rot_deg": 0.627672869,
+    "pairs": 2486
+  }
+}

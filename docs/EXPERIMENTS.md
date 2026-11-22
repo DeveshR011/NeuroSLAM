@@ -2,7 +2,7 @@
 
 Phase 7 reruns Experiments 1–3 from the roadmap on four TUM RGB-D sequences and adds the
 ablations. There are 13 configurations × 4 sequences = 52 runs, plus a CPU vs GPU model benchmark.
-Phase 8 adds five LightGlue configurations under the same protocol (Experiment 1c), for 72 runs in total.
+Phase 8 adds ten LightGlue and keypoint-cap configurations under the same protocol (Experiments 1c and 1d), for 92 runs in total.
 Everything below the generated marker is produced by `scripts/make_report.py` from the JSON files
 that `scripts/run_experiments.py` writes. Those files and the benchmark log are committed in
 `results/phase7/`, so the report can be rebuilt without the datasets. The protocol is ADR-016 in
@@ -11,7 +11,7 @@ that `scripts/run_experiments.py` writes. Those files and the benchmark log are 
 **Setup.**
 - Sequences: fr1/xyz, fr1/desk, fr2/xyz and fr3/long_office_household ("fr3/office").
 - Calibration: TUM factory calibration, picked from the folder name. Depth factor 5000 for every sequence.
-- Timestamps associated within 20 ms; ORB/SuperPoint capped at 1000 features.
+- Timestamps associated within 20 ms; ORB/SuperPoint capped at 1000 features (512 in Experiment 1d).
 - Loop-closure vocabularies trained on fr1/xyz, so the other three sequences are unseen by them.
 - Hardware: RTX 4050 Laptop through DirectML. Release build, one run per cell.
 - No run lost tracking.
@@ -21,7 +21,7 @@ that `scripts/run_experiments.py` writes. Those files and the benchmark log are 
 1. **Loop closure is the largest single contributor.**
    - Removing it raises RGB-D ATE by 99% (geometric mean over sequences) and RGB-only ATE by 52%.
    - fr1/desk goes from 1.69 to 6.64 cm and fr3/office from 2.11 to 4.83 cm.
-   - With Kinect depth, every accepted loop agreed with ground truth to within 4.8 cm and 3° (6.7 cm with LightGlue verification, finding 8). That includes the three sequences the vocabulary never saw.
+   - With Kinect depth, every accepted loop agreed with ground truth to within 4.8 cm and 3° (6.7 cm with LightGlue). That includes the three sequences the vocabulary never saw. The one exception is LightGlue verifying loops behind ratio-test tracking, which accepted 3 wrong loops on fr3/office (finding 8).
    - The whole backend (BA + loops) takes RGB-D odometry from 5.96 to 1.63 cm mean.
    - On fr2/xyz, slow motion with 1.7 cm odometry error, it changes nothing measurable.
 2. **Learned features pay off in the full system, not in odometry.**
@@ -65,17 +65,26 @@ that `scripts/run_experiments.py` writes. Those files and the benchmark log are 
      - RPE drops from 2.33 to 2.08 cm/s on fr1/xyz and from 3.28 to 2.94 cm/s on fr1/desk, and is equal or lower on the other two.
      - Inliers per frame rise 5–18% from about as many correspondences. The inlier share goes from 67–78% to 74–88%, so the matches are more often right, not more numerous.
      - Long-sequence odometry ATE depends on how slow drift happens to add up, which is why fr3/office can get worse while its per-second error improves.
-   - **Full system (BA + loops), Kinect depth:** no gain.
-     - LightGlue everywhere: −1% (1.58 → 1.57 cm mean). LightGlue in tracking only: +11% (1.80 cm), within single-run noise.
+   - **Full system (BA + loops), Kinect depth:** no gain wherever LightGlue runs.
+     - LightGlue everywhere: −1% (1.58 → 1.57 cm mean). LightGlue in tracking only: +11% (1.80 cm). LightGlue in the backend only: +11% (1.77 cm). The +11% results are within single-run noise.
      - The backend already removes most of what a better matcher fixes in tracking.
-     - LightGlue verification accepts more loops (fr1/desk 20 → 29, fr3/office 28 → 45), none wrong: all within 6.7 cm and 2.0° of ground truth.
+     - LightGlue verification accepts more loops (fr1/desk 20 → 29, fr3/office 28 → 45). With LightGlue everywhere none was wrong: all within 6.7 cm and 2.0° of ground truth.
+     - **LightGlue in the backend only accepted 3 wrong loops** on fr3/office, up to 16.3 cm and 4.2° off: the only wrong loops in any Kinect-depth run. It accepted 51 loops there, against 28 with the ratio test.
+       - LightGlue finds more PnP inliers on a loop candidate, so the 50-inlier acceptance threshold, set with the ratio test, lets more through.
+       - The robust pose graph limited the damage (fr3/office 2.23 instead of 1.92 cm), but LightGlue needs a stricter threshold before it is safe for loop verification.
+   - **512 keypoints instead of 1000 (Experiment 1d).**
+     - LightGlue's inference halves: 20–21 instead of 39–40 ms p50 in the runs. Tracking takes 20–24 ms, and a keyframe's backend work 280–317 instead of 493–561 ms.
+     - **Odometry:** LightGlue at 512 keypoints is the best SuperPoint odometry measured, at −25% (5.11 cm mean; fr1/xyz 3.20 cm, fr3/office 9.53 cm), and it runs at 39 instead of 55 ms per frame. The ratio test also improves at 512 (−13%, 5.94 cm) but saves no time, because SuperPoint inference dominates.
+     - **Full system:** no gain (ratio test +5%, LightGlue +1%). LightGlue's full system runs at 70 instead of 103 ms per frame.
+     - Fewer keypoints give fewer inliers, so the fixed 150-inlier keyframe rule makes more keyframes (487 instead of 450 with LightGlue). In a fr1/xyz sweep at 256 keypoints the rule took over, with 324 keyframes instead of 63–74 at 512–1000 keypoints (ROADMAP Phase 8).
    - **RGB only:** −4% for odometry, −3% for the full system. Network depth dominates the error (finding 4).
    - **Cost.**
      - LightGlue inference takes 39–40 ms p50 per frame inside the runs, so tracking goes from 5–10 ms to about 42 ms p50.
      - In the backend, the 7 window pairs per keyframe take 307–369 ms with LightGlue against 76–103 ms with the ratio test. A keyframe costs 493–561 ms instead of 147–208 ms.
      - The full RGB-D system goes from 39 to 103 ms per frame (26 → 10 FPS sequential), and the full RGB-only system from 90 to 176 ms.
-     - Pinning the session to 1000 keypoints and padding is faster than running the exact size: 37.6 vs 50.0 ms for an 834 × 892 keypoint pair. On the CPU, LightGlue takes 1.2–1.3 s.
-   - **Verdict:** the ratio test stays the default. LightGlue is worth its 40 ms per frame for SuperPoint odometry without a backend.
+     - Pinning the session to 1000 keypoints and padding was faster than running the exact size in every benchmark run: 34–49 vs 40–66 ms for an 834 × 892 keypoint pair.
+     - Benchmark timings varied between back-to-back runs on this laptop (Experiment 3). On the CPU, LightGlue took 0.2–1.7 s per pair at 1000 keypoints.
+   - **Verdict:** the ratio test stays the default. For SuperPoint odometry without a backend, `--matcher lightglue --max-features 512` is the best option measured: −25% at 39 ms per frame.
 
 **Caveats.**
 - Each cell is a single run. Phase 1 measured run-to-run changes of up to about 0.7 cm on fr1/xyz. The findings above rest on effects that are large or consistent across sequences, not on single sub-centimetre differences.
@@ -83,7 +92,7 @@ that `scripts/run_experiments.py` writes. Those files and the benchmark log are 
 - All four sequences are indoor TUM Kinect v1 data; outdoor or other sensors are untested.
 
 <!-- BEGIN GENERATED -->
-_Generated by `scripts/make_report.py` from `results/phase7/` (72 runs). Frames per sequence:
+_Generated by `scripts/make_report.py` from `results/phase7/` (92 runs). Frames per sequence:
 fr1/xyz 792, fr1/desk 573, fr2/xyz 3615, fr3/office 2488._
 
 ### Results table (ATE RMSE in cm, one run per cell)
@@ -111,6 +120,11 @@ processing time without disk loading, averaged over the sequences.
 | SuperPoint + LightGlue, BA + loops | SE(3) | 1.18 | 1.65 | 1.51 | 1.96 | 1.57 | 103.2 |
 | SuperPoint + LightGlue + network depth, odometry | Sim(3) | 3.35 | 13.18 | 3.62 | 58.72 | 19.72 | 104.2 |
 | SuperPoint + LightGlue + network depth, BA + loops | Sim(3) | 1.80 | 7.75 | 3.44 | 21.21 | 8.55 | 175.9 |
+| SuperPoint + LightGlue (backend only), BA + loops | SE(3) | 1.28 | 2.01 | 1.55 | 2.23 | 1.77 | 89.0 |
+| SuperPoint 512 keypoints, odometry | SE(3) | 5.35 | 6.48 | 1.53 | 10.40 | 5.94 | 21.7 |
+| SuperPoint 512 keypoints + LightGlue, odometry | SE(3) | 3.20 | 6.10 | 1.62 | 9.53 | 5.11 | 38.9 |
+| SuperPoint 512 keypoints, BA + loops | SE(3) | 1.11 | 1.94 | 1.53 | 2.18 | 1.69 | 38.8 |
+| SuperPoint 512 keypoints + LightGlue, BA + loops | SE(3) | 1.10 | 1.83 | 1.48 | 2.01 | 1.61 | 69.6 |
 
 ![ATE by configuration and sequence](figures/ablation_ate.png)
 
@@ -143,17 +157,18 @@ Same features and settings; only the matcher changes. "LightGlue in tracking
 only" keeps the ratio test for the backend's window and loop verification.
 "Change vs ratio test" is the geometric mean over sequences of ATE / ATE(ratio) − 1.
 
-| System (SuperPoint) | Matcher | fr1/xyz | fr1/desk | fr2/xyz | fr3/office | Mean | Change vs ratio test | ms / frame |
-|---|---|---|---|---|---|---|---|---|
-| Odometry, Kinect depth (SE(3)) | ratio test | 6.88 | 8.95 | 1.51 | 10.19 | 6.88 | – | 21.1 |
-|  | LightGlue | 4.56 | 4.14 | 1.65 | 13.83 | 6.04 | -18% | 55.0 |
-| BA + loops, Kinect depth (SE(3)) | ratio test | 1.21 | 1.68 | 1.50 | 1.92 | 1.58 | – | 38.7 |
-|  | LightGlue in tracking only | 1.12 | 2.01 | 1.54 | 2.52 | 1.80 | +11% | 74.2 |
-|  | LightGlue | 1.18 | 1.65 | 1.51 | 1.96 | 1.57 | -1% | 103.2 |
-| Odometry, network depth (Sim(3)) | ratio test | 3.64 | 13.65 | 3.79 | 58.75 | 19.96 | – | 60.0 |
-|  | LightGlue | 3.35 | 13.18 | 3.62 | 58.72 | 19.72 | -4% | 104.2 |
-| BA + loops, network depth (Sim(3)) | ratio test | 1.72 | 7.27 | 4.33 | 21.15 | 8.62 | – | 90.4 |
-|  | LightGlue | 1.80 | 7.75 | 3.44 | 21.21 | 8.55 | -3% | 175.9 |
+| System (SuperPoint) | Matcher | fr1/xyz | fr1/desk | fr2/xyz | fr3/office | Mean | Change vs ratio test | ms / frame | Keyframes (all sequences) |
+|---|---|---|---|---|---|---|---|---|---|
+| Odometry, Kinect depth (SE(3)) | ratio test | 6.88 | 8.95 | 1.51 | 10.19 | 6.88 | – | 21.1 | 485 |
+|  | LightGlue | 4.56 | 4.14 | 1.65 | 13.83 | 6.04 | -18% | 55.0 | 450 |
+| BA + loops, Kinect depth (SE(3)) | ratio test | 1.21 | 1.68 | 1.50 | 1.92 | 1.58 | – | 38.7 | 485 |
+|  | LightGlue in tracking only | 1.12 | 2.01 | 1.54 | 2.52 | 1.80 | +11% | 74.2 | 450 |
+|  | LightGlue in the backend only | 1.28 | 2.01 | 1.55 | 2.23 | 1.77 | +11% | 89.0 | 485 |
+|  | LightGlue | 1.18 | 1.65 | 1.51 | 1.96 | 1.57 | -1% | 103.2 | 450 |
+| Odometry, network depth (Sim(3)) | ratio test | 3.64 | 13.65 | 3.79 | 58.75 | 19.96 | – | 60.0 | 635 |
+|  | LightGlue | 3.35 | 13.18 | 3.62 | 58.72 | 19.72 | -4% | 104.2 | 621 |
+| BA + loops, network depth (Sim(3)) | ratio test | 1.72 | 7.27 | 4.33 | 21.15 | 8.62 | – | 90.4 | 635 |
+|  | LightGlue | 1.80 | 7.75 | 3.44 | 21.21 | 8.55 | -3% | 175.9 | 621 |
 
 ![ATE with the ratio test and LightGlue](figures/matcher_ate.png)
 
@@ -176,6 +191,21 @@ matching (LightGlue inference for the LightGlue rows).
 | fr3/office | SuperPoint + ratio test | 419 | 310 | 74% | 10.19 cm | 1.44 cm / 0.65° | 5.2 / 8.9 ms |
 | fr3/office | SuperPoint + LightGlue | 400 | 328 | 82% | 13.83 cm | 1.36 cm / 0.60° | 41.7 / 49.3 ms |
 
+### Experiment 1d (Phase 8): 512 instead of 1000 keypoints
+`--max-features 512` halves the SuperPoint keypoints per frame, and LightGlue's static session follows the cap.
+The keyframe rule (a new keyframe below 150 inliers) is unchanged.
+
+| System (SuperPoint) | Matcher, keypoints | fr1/xyz | fr1/desk | fr2/xyz | fr3/office | Mean | Change vs ratio test, 1000 | ms / frame | Keyframes (all sequences) |
+|---|---|---|---|---|---|---|---|---|---|
+| Odometry, Kinect depth (SE(3)) | ratio test, 1000 | 6.88 | 8.95 | 1.51 | 10.19 | 6.88 | – | 21.1 | 485 |
+|  | ratio test, 512 | 5.35 | 6.48 | 1.53 | 10.40 | 5.94 | -13% | 21.7 | 531 |
+|  | LightGlue, 1000 | 4.56 | 4.14 | 1.65 | 13.83 | 6.04 | -18% | 55.0 | 450 |
+|  | LightGlue, 512 | 3.20 | 6.10 | 1.62 | 9.53 | 5.11 | -25% | 38.9 | 487 |
+| BA + loops, Kinect depth (SE(3)) | ratio test, 1000 | 1.21 | 1.68 | 1.50 | 1.92 | 1.58 | – | 38.7 | 485 |
+|  | ratio test, 512 | 1.11 | 1.94 | 1.53 | 2.18 | 1.69 | +5% | 38.8 | 531 |
+|  | LightGlue, 1000 | 1.18 | 1.65 | 1.51 | 1.96 | 1.57 | -1% | 103.2 | 450 |
+|  | LightGlue, 512 | 1.10 | 1.83 | 1.48 | 2.01 | 1.61 | +1% | 69.6 | 487 |
+
 ### Experiment 2: Network depth vs Kinect (Depth Anything V2-S metric indoor, 518×392)
 Depth scores are the mean over all frames of each sequence; "scaled" is after
 one median scale factor per frame. The ATE columns are RGB-only odometry.
@@ -191,24 +221,30 @@ one median scale factor per frame. The ATE columns are RGB-only odometry.
 `neuroslam_bench` (50 iterations on the first fr1/desk frame; the inputs are fixed-size, so the numbers
 do not depend on the sequence). LightGlue matches that frame with frame 10, using the SuperPoint
 keypoints found in each (834 and 892). `lightglue` is the session the apps use: both keypoint counts
-are pinned to 1000 and shorter lists are padded. `lightglue-dyn` is the same model with dynamic shapes:
+are pinned to 1000 and shorter lists are padded. `lightglue-dyn` is the same model with dynamic shapes. The
+512 and 256 rows cap SuperPoint at that many keypoints (`--max-features`), with the session pinned to the cap.
+LightGlue's rows varied between back-to-back runs of this benchmark on this laptop: 34–49 ms for the
+1000-keypoint GPU row and 0.2–1.7 s for its CPU row. The ratio between the cap rows stayed the same, so
+the per-sequence table below, measured inside the runs, is the reference for LightGlue's cost:
 
 | Model | Input | CPU p50 / p95 | DirectML p50 / p95 | Speed-up |
 |---|---|---|---|---|
 | superpoint | 640x480 | 259.8 / 279.0 ms | 8.6 / 10.1 ms | 30× |
 | depth-v2-s | 518x392 | 845.6 / 884.3 ms | 33.8 / 35.2 ms | 25× |
 | depth-v2-s | 686x518 | 1331.4 / 1398.3 ms | 94.1 / 94.9 ms | 14× |
-| lightglue | 834x892 keypoints | 1287.0 / 1389.7 ms | 37.6 / 40.5 ms | 34× |
-| lightglue-dyn | 834x892 keypoints | 1168.5 / 1266.7 ms | 50.0 / 55.4 ms | 23× |
+| lightglue | 834x892 keypoints | 303.9 / 328.6 ms | 48.0 / 48.5 ms | 6× |
+| lightglue-dyn | 834x892 keypoints | 232.2 / 246.4 ms | 54.3 / 56.0 ms | 4× |
+| lightglue | 512x512 keypoints | 145.5 / 163.6 ms | 18.7 / 19.3 ms | 8× |
+| lightglue | 256x256 keypoints | 78.0 / 85.6 ms | 9.3 / 9.9 ms | 8× |
 
 GPU inference inside the full runs, per sequence (from the odometry runs):
 
-| Sequence | SuperPoint inference p50 / p95 | Depth inference (518×392) p50 / p95 | LightGlue inference (padded to 1000) p50 / p95 |
-|---|---|---|---|
-| fr1/xyz | 12.4 / 13.7 ms | 34.1 / 39.6 ms | 38.8 / 42.0 ms |
-| fr1/desk | 12.2 / 13.3 ms | 34.1 / 39.8 ms | 38.8 / 42.6 ms |
-| fr2/xyz | 12.2 / 13.5 ms | 34.1 / 35.9 ms | 39.1 / 46.5 ms |
-| fr3/office | 11.8 / 13.1 ms | 34.1 / 37.4 ms | 39.7 / 46.2 ms |
+| Sequence | SuperPoint inference p50 / p95 | Depth inference (518×392) p50 / p95 | LightGlue inference, 1000 keypoints p50 / p95 | LightGlue inference, 512 keypoints p50 / p95 |
+|---|---|---|---|---|
+| fr1/xyz | 12.4 / 13.7 ms | 34.1 / 39.6 ms | 38.8 / 42.0 ms | 20.1 / 22.4 ms |
+| fr1/desk | 12.2 / 13.3 ms | 34.1 / 39.8 ms | 38.8 / 42.6 ms | 20.6 / 23.0 ms |
+| fr2/xyz | 12.2 / 13.5 ms | 34.1 / 35.9 ms | 39.1 / 46.5 ms | 20.6 / 23.7 ms |
+| fr3/office | 11.8 / 13.1 ms | 34.1 / 37.4 ms | 39.7 / 46.2 ms | 19.7 / 22.0 ms |
 
 ### Ablations: RGB-D system (ATE SE(3), cm)
 "Change vs full" is the geometric mean over sequences of ATE / ATE(full) − 1.
@@ -289,7 +325,10 @@ error does not depend on scale.
 | ORB + edge filter, BA + loops | 29 (0 > 10 cm; max 4.8 cm, 3.0°) | 10 (0 > 10 cm; max 4.4 cm, 2.3°) | 57 (0 > 10 cm; max 3.6 cm, 1.0°) | 31 (0 > 10 cm; max 4.8 cm, 1.7°) |
 | SuperPoint, BA + loops | 26 (0 > 10 cm; max 4.1 cm, 2.2°) | 20 (0 > 10 cm; max 2.9 cm, 1.7°) | 58 (0 > 10 cm; max 4.0 cm, 1.1°) | 28 (0 > 10 cm; max 3.1 cm, 1.3°) |
 | SuperPoint + LightGlue (tracking only), BA + loops | 27 (0 > 10 cm; max 2.9 cm, 1.9°) | 19 (0 > 10 cm; max 4.2 cm, 2.1°) | 58 (0 > 10 cm; max 4.5 cm, 1.1°) | 29 (0 > 10 cm; max 3.7 cm, 1.2°) |
+| SuperPoint + LightGlue (backend only), BA + loops | 27 (0 > 10 cm; max 3.0 cm, 2.6°) | 30 (0 > 10 cm; max 4.1 cm, 2.7°) | 59 (0 > 10 cm; max 5.1 cm, 1.6°) | 51 (3 > 10 cm; max 16.3 cm, 4.2°) |
 | SuperPoint + LightGlue, BA + loops | 30 (0 > 10 cm; max 4.4 cm, 2.9°) | 29 (0 > 10 cm; max 3.8 cm, 2.7°) | 59 (0 > 10 cm; max 3.8 cm, 1.5°) | 45 (0 > 10 cm; max 6.7 cm, 2.0°) |
+| SuperPoint 512 keypoints, BA + loops | 30 (0 > 10 cm; max 4.3 cm, 2.5°) | 17 (0 > 10 cm; max 3.5 cm, 1.8°) | 58 (0 > 10 cm; max 4.2 cm, 1.0°) | 30 (0 > 10 cm; max 3.1 cm, 0.8°) |
+| SuperPoint 512 keypoints + LightGlue, BA + loops | 28 (0 > 10 cm; max 4.0 cm, 2.6°) | 28 (0 > 10 cm; max 3.9 cm, 2.3°) | 59 (0 > 10 cm; max 3.2 cm, 1.0°) | 46 (0 > 10 cm; max 6.4 cm, 1.7°) |
 | **Full RGB-only**: SuperPoint + network depth, BA + loops | 36 (5 > 10 cm; max 23.9 cm, 2.5°) | 24 (18 > 10 cm; max 44.0 cm, 6.4°) | 76 (21 > 10 cm; max 47.4 cm, 3.0°) | 37 (10 > 10 cm; max 44.6 cm, 7.2°) |
 | ORB + network depth, BA + loops | 47 (14 > 10 cm; max 23.3 cm, 3.8°) | 14 (9 > 10 cm; max 38.5 cm, 11.4°) | 72 (18 > 10 cm; max 25.5 cm, 2.7°) | 40 (13 > 10 cm; max 28.5 cm, 4.7°) |
 | SuperPoint + LightGlue + network depth, BA + loops | 38 (9 > 10 cm; max 23.7 cm, 5.2°) | 45 (39 > 10 cm; max 64.8 cm, 9.7°) | 79 (24 > 10 cm; max 25.2 cm, 3.7°) | 42 (13 > 10 cm; max 56.7 cm, 9.3°) |

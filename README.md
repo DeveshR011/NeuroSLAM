@@ -44,13 +44,14 @@ Removing loop closure roughly doubles the error (+99%); replacing neural depth w
 
 **LightGlue instead of the ratio test** (SuperPoint + Kinect depth, mean over the four sequences)
 
-| Pipeline | Ratio test | LightGlue | ms / frame |
+| Pipeline | Ratio test | LightGlue | LightGlue, 512 keypoints |
 |---|---|---|---|
-| Odometry | 6.88 cm | 6.04 cm (−18%) | 21 → 55 |
-| BA + loop closure | 1.58 cm | 1.57 cm (−1%) | 39 → 103 |
+| Odometry | 6.88 cm, 21 ms | 6.04 cm (−18%), 55 ms | **5.11 cm (−25%)**, 39 ms |
+| BA + loop closure | 1.58 cm, 39 ms | 1.57 cm (−1%), 103 ms | 1.61 cm (+1%), 70 ms |
 
 LightGlue raises the inlier share from 67–78% to 74–88% and halves odometry error on fr1/desk. Once the backend runs, the
-gain disappears, and each matched pair costs about 40 ms on the GPU. The ratio test therefore stays the default.
+gain disappears, and each matched pair costs about 40 ms on the GPU (20 ms at 512 keypoints). The ratio test therefore
+stays the default. For SuperPoint odometry without the backend, `--matcher lightglue --max-features 512` is the best option measured.
 
 **Threaded runtime:** ORB + Kinect + backend ran for 5 minutes at 30 FPS with 0 dropped frames and 11 ms p95 end-to-end latency. The camera-free path (network depth) tracks about 18 FPS and drops the rest at capture.
 
@@ -140,6 +141,8 @@ so `make_report.py` also works on its own.
 - `--features orb|superpoint`, `--depth sensor|neural`, `--device cpu|dml`, `--models DIR`
 - `--matcher ratio|lightglue`: LightGlue needs SuperPoint features. `--backend-matcher ratio|lightglue`
   picks the backend's matcher separately (default: the same as `--matcher`).
+- `--max-features N`: keypoints per frame (default 1000). LightGlue's static session is pinned to N, so its cost
+  follows: about 39 ms at 1000 keypoints, 20 ms at 512 and 10 ms at 256.
 - `--depth-height N`: depth network input height, a multiple of 14.
 - `--depth-edge R`: skip keypoints whose 3×3 depth window spans more than R × depth. 0.02 fixed SuperPoint odometry on fr1/xyz but did not help on other sequences (Phase 7).
 - `--frame-to-frame`: track against the previous frame instead of keyframes.

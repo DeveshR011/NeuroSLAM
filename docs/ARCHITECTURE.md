@@ -252,8 +252,10 @@ queue block instead of drop, so a GUI run reproduces `neuroslam_vo` exactly.
   - With dynamic shapes, inference took 60 ms p50 on the RTX 4050, with a long tail (p95 128 ms, max 534 ms) as keypoint counts changed. The pinned session takes 37.5 ms p50 and 42.5 ms p95.
   - Padding is close to transparent: on a 900 × 850 keypoint pair, more than 98% of matches are shared with the unpadded run (unit test). On a real pair it reproduced 743 of the 750 matches.
   - The interface keeps ORB and every earlier configuration on the old code path, unchanged.
-- **Cost.** One LightGlue call costs 3–4 SuperPoint inferences, so the tracker's frame budget grows by about 38 ms. In the backend every window pair and loop candidate needs its own call. On the CPU the model is unusable, at about 1.3 s per pair.
+- **Cost.** One LightGlue call costs 3–4 SuperPoint inferences, so the tracker's frame budget grows by about 38 ms. In the backend every window pair and loop candidate needs its own call. On the CPU a pair took 0.2–1.7 s, depending on the run.
 - **Outcome (Phase 8 experiments).** LightGlue lowers SuperPoint odometry ATE by 18% over the four sequences, but leaves the full system unchanged (−1%) while running at 103 instead of 39 ms per frame. The ratio test therefore stays the default, and LightGlue remains an option.
+  - The session follows `--max-features`. With 512 keypoints, LightGlue costs 20 ms, and SuperPoint odometry ATE drops by 25%, the best odometry measured.
+  - Used in the backend only, LightGlue accepted 3 wrong loops on fr3/office. The 50-inlier verification threshold was set with the ratio test and has not been retuned for LightGlue.
 
 ## 5. Known limitations
 - No relocalization and no keyframe culling. A long tracking failure is unrecoverable, and memory grows with keyframes: about 0.1 MB each for ORB and 1.2 MB each for SuperPoint.
@@ -264,3 +266,4 @@ queue block instead of drop, so a GUI run reproduces `neuroslam_vo` exactly.
 - One depth factor (5000) is used for every TUM sequence. On fr2/xyz every Kinect-depth run has a Sim(3) scale of about 0.96, so that sensor appears to read about 3.5% too far; it is not corrected.
 - The loop-closure vocabularies are trained on fr1/xyz. They worked without wrong loops on three unseen TUM sequences, but no other environment has been tested.
 - ONNX Runtime packaging is Windows x64 only (DirectML).
+- Two thresholds count inliers in absolute terms and were set for the ratio test with 1000 keypoints: a new keyframe below 150 inliers, and a loop accepted at 50 or more. Fewer keypoints make more keyframes (324 of 792 frames at 256 keypoints), and LightGlue in the backend only accepted 3 wrong loops on fr3/office (ROADMAP Phase 8).

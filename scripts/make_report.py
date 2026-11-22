@@ -47,16 +47,33 @@ CONFIGS = {
     "slam_sp_lg": ("SuperPoint + LightGlue, BA + loops", "kinect"),
     "odo_sp_lg_net": ("SuperPoint + LightGlue + network depth, odometry", "net"),
     "slam_sp_lg_net": ("SuperPoint + LightGlue + network depth, BA + loops", "net"),
+    # Phase 8 follow-up: LightGlue only in the backend; 512 keypoints instead of 1000.
+    "slam_sp_lgb": ("SuperPoint + LightGlue (backend only), BA + loops", "kinect"),
+    "odo_sp_512": ("SuperPoint 512 keypoints, odometry", "kinect"),
+    "odo_sp_lg_512": ("SuperPoint 512 keypoints + LightGlue, odometry", "kinect"),
+    "slam_sp_512": ("SuperPoint 512 keypoints, BA + loops", "kinect"),
+    "slam_sp_lg_512": ("SuperPoint 512 keypoints + LightGlue, BA + loops", "kinect"),
 }
 
 # Experiment 1c: each system with the ratio test (first, the baseline) and LightGlue.
 MATCHER_GROUPS = [
     ("Odometry, Kinect depth (SE(3))", "ate_m", [("ratio test", "odo_sp"), ("LightGlue", "odo_sp_lg")]),
     ("BA + loops, Kinect depth (SE(3))", "ate_m",
-     [("ratio test", "slam_sp"), ("LightGlue in tracking only", "slam_sp_lgt"), ("LightGlue", "slam_sp_lg")]),
+     [("ratio test", "slam_sp"), ("LightGlue in tracking only", "slam_sp_lgt"),
+      ("LightGlue in the backend only", "slam_sp_lgb"), ("LightGlue", "slam_sp_lg")]),
     ("Odometry, network depth (Sim(3))", "ate_sim3_m", [("ratio test", "odo_sp_net"), ("LightGlue", "odo_sp_lg_net")]),
     ("BA + loops, network depth (Sim(3))", "ate_sim3_m",
      [("ratio test", "slam_sp_net"), ("LightGlue", "slam_sp_lg_net")]),
+]
+
+# Experiment 1d: 512 instead of 1000 keypoints per frame, both matchers (baseline: ratio test, 1000).
+CAP_GROUPS = [
+    ("Odometry, Kinect depth (SE(3))", "ate_m",
+     [("ratio test, 1000", "odo_sp"), ("ratio test, 512", "odo_sp_512"), ("LightGlue, 1000", "odo_sp_lg"),
+      ("LightGlue, 512", "odo_sp_lg_512")]),
+    ("BA + loops, Kinect depth (SE(3))", "ate_m",
+     [("ratio test, 1000", "slam_sp"), ("ratio test, 512", "slam_sp_512"), ("LightGlue, 1000", "slam_sp_lg"),
+      ("LightGlue, 512", "slam_sp_lg_512")]),
 ]
 
 # Reference palette (dataviz skill, light mode): categorical slots in fixed order.
@@ -167,11 +184,12 @@ def exp1c_table(data):
     return table(header, rows)
 
 
-def matcher_table(data):
-    header = ["System (SuperPoint)", "Matcher"] + [SEQ_LABEL[s] for s in SEQUENCES] + \
-             ["Mean", "Change vs ratio test", "ms / frame"]
+def matcher_table(data, groups=MATCHER_GROUPS, variant="Matcher", baseline="ratio test"):
+    """ATE per sequence for each group's variants; the first variant of a group is its baseline."""
+    header = ["System (SuperPoint)", variant] + [SEQ_LABEL[s] for s in SEQUENCES] + \
+             ["Mean", f"Change vs {baseline}", "ms / frame", "Keyframes (all sequences)"]
     rows = []
-    for system, key, variants in MATCHER_GROUPS:
+    for system, key, variants in groups:
         base = [100 * data[(s, variants[0][1])]["final"][key] if (s, variants[0][1]) in data else None
                 for s in SEQUENCES]
         for i, (matcher, cfg) in enumerate(variants):
@@ -179,8 +197,9 @@ def matcher_table(data):
             ratios = [v / b for v, b in zip(vals, base) if v is not None and b]
             change = "–" if i == 0 or not ratios else f"{100 * (math.prod(ratios) ** (1 / len(ratios)) - 1):+.0f}%"
             times = [processing_ms(data[(s, cfg)]) for s in SEQUENCES if (s, cfg) in data]
+            keyframes = sum(data[(s, cfg)]["keyframes"] for s in SEQUENCES if (s, cfg) in data)
             rows.append([system if i == 0 else "", matcher] + [fmt(v) for v in vals] +
-                        [fmt(mean(vals)), change, fmt(mean(times), 1)])
+                        [fmt(mean(vals)), change, fmt(mean(times), 1), f"{keyframes:.0f}"])
     return table(header, rows)
 
 
@@ -233,13 +252,15 @@ def exp3_tables(data):
         return f"{s['p50']:.1f} / {s['p95']:.1f} ms" if s and num(s["n"]) else "–"
 
     for seq in SEQUENCES:
-        sp, net, lg = data.get((seq, "odo_sp")), data.get((seq, "odo_sp_net")), data.get((seq, "odo_sp_lg"))
+        sp, net = data.get((seq, "odo_sp")), data.get((seq, "odo_sp_net"))
+        lg, lg512 = data.get((seq, "odo_sp_lg")), data.get((seq, "odo_sp_lg_512"))
         if not sp or not net:
             continue
         seq_rows.append([SEQ_LABEL[seq], p50_p95(sp, "extract_inference"), p50_p95(net, "depth_inference"),
-                         p50_p95(lg, "match_inference")])
+                         p50_p95(lg, "match_inference"), p50_p95(lg512, "match_inference")])
     seq_table = table(["Sequence", "SuperPoint inference p50 / p95", "Depth inference (518×392) p50 / p95",
-                       "LightGlue inference (padded to 1000) p50 / p95"], seq_rows)
+                       "LightGlue inference, 1000 keypoints p50 / p95", "LightGlue inference, 512 keypoints p50 / p95"],
+                      seq_rows)
     return bench_table, seq_table
 
 
@@ -276,8 +297,8 @@ def map_table(data):
 def loop_table(data):
     header = ["Configuration"] + [SEQ_LABEL[s] for s in SEQUENCES]
     rows = []
-    for cfg in ["slam_sp_edge", "slam_orb_edge", "slam_sp", "slam_sp_lgt", "slam_sp_lg", "slam_sp_net",
-                "slam_orb_net", "slam_sp_lg_net"]:
+    for cfg in ["slam_sp_edge", "slam_orb_edge", "slam_sp", "slam_sp_lgt", "slam_sp_lgb", "slam_sp_lg", "slam_sp_512",
+                "slam_sp_lg_512", "slam_sp_net", "slam_orb_net", "slam_sp_lg_net"]:
         cells = []
         for seq in SEQUENCES:
             m = data.get((seq, cfg))
@@ -352,7 +373,11 @@ SHORT = {
     "slam_orb_net": "ORB+net full", "ba_sp_net": "SP+net BA",
     "odo_sp_lg": "SP+LG odo", "slam_sp_lgt": "SP+LG track full", "slam_sp_lg": "SP+LG full",
     "odo_sp_lg_net": "SP+LG+net odo", "slam_sp_lg_net": "SP+LG+net full",
+    "slam_sp_lgb": "SP+LG backend full", "odo_sp_512": "SP512 odo", "odo_sp_lg_512": "SP512+LG odo",
+    "slam_sp_512": "SP512 full", "slam_sp_lg_512": "SP512+LG full",
 }
+# Variants shown only in the Experiment 1c / 1d tables; in the scatter they would sit on other points.
+SCATTER_SKIP = {"slam_sp_lgt", "slam_sp_lgb", "odo_sp_512", "slam_sp_512"}
 # Points that land on top of each other in the scatter get their labels pushed apart.
 LABEL_OFFSET = {"ORB odo": (0, 8, "center"), "ORB+edge odo": (-18, -16, "center"), "SP full": (-6, -12, "right")}
 
@@ -365,7 +390,7 @@ def figure_latency_accuracy(data, path):
                                  "net": ("Network depth, RGB only (ATE Sim(3))", SLOTS[1])}.items():
         xs, ys, labels = [], [], []
         for cfg, (_, depth) in CONFIGS.items():
-            if depth != group:
+            if depth != group or cfg in SCATTER_SKIP:
                 continue
             runs = [data[(s, cfg)] for s in SEQUENCES if (s, cfg) in data]
             if len(runs) < len(SEQUENCES):
@@ -470,6 +495,12 @@ matching (LightGlue inference for the LightGlue rows).
 
 {exp1c_table(data)}
 
+### Experiment 1d (Phase 8): 512 instead of 1000 keypoints
+`--max-features 512` halves the SuperPoint keypoints per frame, and LightGlue's static session follows the cap.
+The keyframe rule (a new keyframe below 150 inliers) is unchanged.
+
+{matcher_table(data, CAP_GROUPS, "Matcher, keypoints", "ratio test, 1000")}
+
 ### Experiment 2: Network depth vs Kinect (Depth Anything V2-S metric indoor, 518×392)
 Depth scores are the mean over all frames of each sequence; "scaled" is after
 one median scale factor per frame. The ATE columns are RGB-only odometry.
@@ -480,7 +511,11 @@ one median scale factor per frame. The ATE columns are RGB-only odometry.
 `neuroslam_bench` (50 iterations on the first fr1/desk frame; the inputs are fixed-size, so the numbers
 do not depend on the sequence). LightGlue matches that frame with frame 10, using the SuperPoint
 keypoints found in each (834 and 892). `lightglue` is the session the apps use: both keypoint counts
-are pinned to 1000 and shorter lists are padded. `lightglue-dyn` is the same model with dynamic shapes:
+are pinned to 1000 and shorter lists are padded. `lightglue-dyn` is the same model with dynamic shapes. The
+512 and 256 rows cap SuperPoint at that many keypoints (`--max-features`), with the session pinned to the cap.
+LightGlue's rows varied between back-to-back runs of this benchmark on this laptop: 34–49 ms for the
+1000-keypoint GPU row and 0.2–1.7 s for its CPU row. The ratio between the cap rows stayed the same, so
+the per-sequence table below, measured inside the runs, is the reference for LightGlue's cost:
 
 {bench_table}
 

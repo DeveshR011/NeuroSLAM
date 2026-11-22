@@ -1,0 +1,137 @@
+{
+  "sequence": "rgbd_dataset_freiburg3_long_office_household",
+  "features": "superpoint",
+  "depth": "sensor",
+  "matcher": "ratio",
+  "backend_matcher": "lightglue",
+  "max_features": 1000,
+  "device": "dml",
+  "depth_edge": 0,
+  "tracking": "keyframe",
+  "backend": "ba+loops",
+  "frames": 2488,
+  "lost": 0,
+  "keyframes": 246,
+  "correspondences": 418.834405,
+  "inliers": 309.962219,
+  "loops": 51,
+  "fps": 8.06451064,
+  "latency_ms": {
+    "load": {
+      "mean": 35.9862438,
+      "p50": 35.0551,
+      "p95": 44.8026,
+      "max": 189.5171,
+      "n": 2488
+    },
+    "depth": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "depth_inference": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "extract": {
+      "mean": 16.5437889,
+      "p50": 16.7257,
+      "p95": 19.379,
+      "max": 40.4114,
+      "n": 2488
+    },
+    "extract_inference": {
+      "mean": 16.2471722,
+      "p50": 16.444,
+      "p95": 18.9657,
+      "max": 39.6078,
+      "n": 2488
+    },
+    "track": {
+      "mean": 7.77333099,
+      "p50": 7.3528,
+      "p95": 12.9067,
+      "max": 28.9292,
+      "n": 2488
+    },
+    "backend_per_kf": {
+      "mean": 642.724801,
+      "p50": 680.5538,
+      "p95": 771.7164,
+      "max": 823.9775,
+      "n": 246
+    },
+    "map_per_kf": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "total": {
+      "mean": 123.85252,
+      "p50": 60.7987,
+      "p95": 740.5175,
+      "max": 889.3183,
+      "n": 2488
+    },
+    "window_matching": {
+      "mean": 426.355464,
+      "p50": 438.957,
+      "p95": 484.7923,
+      "max": 516.2797,
+      "n": 245
+    },
+    "bundle_adjustment": {
+      "mean": 64.4299878,
+      "p50": 62.0618,
+      "p95": 96.0027,
+      "max": 226.0143,
+      "n": 245
+    },
+    "loop_detection": {
+      "mean": 152.548315,
+      "p50": 168.1365,
+      "p95": 213.3919,
+      "max": 236.4954,
+      "n": 246
+    },
+    "pose_graph": {
+      "mean": 5.54772549,
+      "p50": 5.273,
+      "p95": 8.6394,
+      "max": 9.3872,
+      "n": 51
+    }
+  },
+  "loop_check": {
+    "checked": 51,
+    "trans_median_m": 0.0118170562,
+    "trans_max_m": 0.162942851,
+    "rot_max_deg": 4.22921849,
+    "over_10cm": 3
+  },
+  "odometry": {
+    "ate_m": 0.101910296,
+    "ate_max_m": 0.180918824,
+    "ate_sim3_m": 0.100613958,
+    "sim3_scale": 0.992210015,
+    "rpe_trans_m": 0.0144195963,
+    "rpe_rot_deg": 0.651157299,
+    "pairs": 2486
+  },
+  "final": {
+    "ate_m": 0.0222573298,
+    "ate_max_m": 0.0536326263,
+    "ate_sim3_m": 0.0180075193,
+    "sim3_scale": 1.00637151,
+    "rpe_trans_m": 0.0138016696,
+    "rpe_rot_deg": 0.574593654,
+    "pairs": 2486
+  }
+}

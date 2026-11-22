@@ -1,10 +1,18 @@
 $ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only lightglue,lightglue-dyn
-[0;93m2026-11-21 23:45:20.1509971 [W:onnxruntime:, session_state.cc:1327 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Some nodes were not assigned to the preferred execution providers which may or may not have an negative impact on performance. e.g. ORT explicitly assigns shape related ops to CPU to improve perf.[m
-[0;93m2026-11-21 23:45:20.1562154 [W:onnxruntime:, session_state.cc:1329 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Rerunning with verbose output on a non-minimal build will show node assignments.[m
-[0;93m2026-11-21 23:45:24.6322112 [W:onnxruntime:, session_state.cc:1327 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Some nodes were not assigned to the preferred execution providers which may or may not have an negative impact on performance. e.g. ORT explicitly assigns shape related ops to CPU to improve perf.[m
-[0;93m2026-11-21 23:45:24.6353985 [W:onnxruntime:, session_state.cc:1329 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Rerunning with verbose output on a non-minimal build will show node assignments.[m
+[0;93m2026-11-22 16:27:10.4694393 [W:onnxruntime:, session_state.cc:1327 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Some nodes were not assigned to the preferred execution providers which may or may not have an negative impact on performance. e.g. ORT explicitly assigns shape related ops to CPU to improve perf.[m
+[0;93m2026-11-22 16:27:10.4737239 [W:onnxruntime:, session_state.cc:1329 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Rerunning with verbose output on a non-minimal build will show node assignments.[m
+[0;93m2026-11-22 16:27:14.4442700 [W:onnxruntime:, session_state.cc:1327 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Some nodes were not assigned to the preferred execution providers which may or may not have an negative impact on performance. e.g. ORT explicitly assigns shape related ops to CPU to improve perf.[m
+[0;93m2026-11-22 16:27:14.4475086 [W:onnxruntime:, session_state.cc:1329 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Rerunning with verbose output on a non-minimal build will show node assignments.[m
+[0;93m2026-11-22 16:27:18.4123528 [W:onnxruntime:, session_state.cc:1327 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Some nodes were not assigned to the preferred execution providers which may or may not have an negative impact on performance. e.g. ORT explicitly assigns shape related ops to CPU to improve perf.[m
+[0;93m2026-11-22 16:27:18.4133451 [W:onnxruntime:, session_state.cc:1329 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Rerunning with verbose output on a non-minimal build will show node assignments.[m
+[0;93m2026-11-22 16:27:21.2488547 [W:onnxruntime:, session_state.cc:1327 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Some nodes were not assigned to the preferred execution providers which may or may not have an negative impact on performance. e.g. ORT explicitly assigns shape related ops to CPU to improve perf.[m
+[0;93m2026-11-22 16:27:21.2499901 [W:onnxruntime:, session_state.cc:1329 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Rerunning with verbose output on a non-minimal build will show node assignments.[m
 model         dev  input       pre p50   inf p50  inf p95  post p50   (ms; 50 iterations)
-lightglue     cpu   834x892       0.36   1287.00  1389.66      0.31
-lightglue-dyn cpu   834x892       0.30   1168.45  1266.67      0.29
-lightglue     dml   834x892       0.22     37.59    40.46      0.18
-lightglue-dyn dml   834x892       0.22     50.05    55.44      0.18
+lightglue     cpu   834x892       0.40    303.92   328.58      0.45
+lightglue-dyn cpu   834x892       0.45    232.18   246.45      0.48
+lightglue     cpu   512x512       0.24    145.47   163.61      0.28
+lightglue     cpu   256x256       0.10     78.04    85.56      0.15
+lightglue     dml   834x892       0.26     47.95    48.45      0.23
+lightglue-dyn dml   834x892       0.25     54.26    56.03      0.22
+lightglue     dml   512x512       0.13     18.66    19.26      0.15
+lightglue     dml   256x256       0.07      9.35     9.95      0.09
