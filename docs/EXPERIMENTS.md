@@ -103,8 +103,8 @@ that `scripts/run_experiments.py` writes. Those files and the benchmark log are 
      - A = 0.5 is worse than off for odometry (+24%) and the same in the full system (+1%).
      - The RGB-only maps' mean error stays within 0.8 cm of the unaligned maps on every sequence.
    - **Verdict:** alignment stays off by default. Chaining pays only where the estimate's accumulated error stays below the network's own spread, which held only on fr2/xyz. A fix needs a per-keyframe scale constrained by the map's geometry and loop closures, for example a scale variable per keyframe in BA, not a chain of pairwise estimates.
-   - The estimate errors and autocorrelations come from these runs' logs. `neuroslam_vo` now also writes them to the metrics file (`keyframe_depth_scale`: `estimate_log_error`, `raw_autocorrelation`), but the committed A = 0.5 and A = 1 files predate that.
-   - The aligned runs took 69–114 ms per frame, against 60–90 ms for the Phase 7 runs made on another day. The alignment itself adds one median over the inliers per frame; the difference was not investigated.
+   - The estimate errors and autocorrelations are recorded in the A = 1 odometry metrics (`keyframe_depth_scale`: `estimate_log_error`, `raw_autocorrelation`; Experiment 2b). Those four runs were repeated to record them, and the repeat reproduced every ATE and keyframe count exactly.
+   - The aligned runs took 80–114 ms per frame, against 60–90 ms for the Phase 7 runs made on another day. The alignment itself adds one median over the inliers per frame. Repeating the A = 1 odometry runs gave identical trajectories at 80 instead of 69 ms per frame, so these timings vary between runs and are not an alignment cost.
 
 **Caveats.**
 - Each cell is a single run. Phase 1 measured run-to-run changes of up to about 0.7 cm on fr1/xyz. The findings above rest on effects that are large or consistent across sequences, not on single sub-centimetre differences.
@@ -146,7 +146,7 @@ processing time without disk loading, averaged over the sequences.
 | SuperPoint 512 keypoints, BA + loops | SE(3) | 1.11 | 1.94 | 1.53 | 2.18 | 1.69 | 38.8 |
 | SuperPoint 512 keypoints + LightGlue, BA + loops | SE(3) | 1.10 | 1.83 | 1.48 | 2.01 | 1.61 | 69.6 |
 | SuperPoint + network depth, scale aligned (0.5), odometry | Sim(3) | 5.94 | 15.46 | 4.49 | 63.13 | 22.26 | 80.6 |
-| SuperPoint + network depth, scale chained (1), odometry | Sim(3) | 5.67 | 21.31 | 3.03 | 86.63 | 29.16 | 68.7 |
+| SuperPoint + network depth, scale chained (1), odometry | Sim(3) | 5.67 | 21.31 | 3.03 | 86.63 | 29.16 | 80.4 |
 | SuperPoint + network depth, scale aligned (0.5), BA + loops | Sim(3) | 1.56 | 7.53 | 4.66 | 21.94 | 8.92 | 114.5 |
 | SuperPoint + network depth, scale chained (1), BA + loops | Sim(3) | 1.49 | 12.20 | 2.52 | 20.19 | 9.10 | 113.8 |
 
@@ -251,7 +251,7 @@ Experiment 2 / Phase 7 run.
 |---|---|---|---|---|---|---|---|---|---|
 | Odometry, network depth (Sim(3)) | off | 3.64 | 13.65 | 3.79 | 58.75 | 19.96 | – | 60.0 | 635 |
 |  | 0.5 | 5.94 | 15.46 | 4.49 | 63.13 | 22.26 | +24% | 80.6 | 640 |
-|  | 1 (chain) | 5.67 | 21.31 | 3.03 | 86.63 | 29.16 | +30% | 68.7 | 666 |
+|  | 1 (chain) | 5.67 | 21.31 | 3.03 | 86.63 | 29.16 | +30% | 80.4 | 666 |
 | BA + loops, network depth (Sim(3)) | off | 1.72 | 7.27 | 4.33 | 21.15 | 8.62 | – | 90.4 | 635 |
 |  | 0.5 | 1.56 | 7.53 | 4.66 | 21.94 | 8.92 | +1% | 114.5 | 640 |
 |  | 1 (chain) | 1.49 | 12.20 | 2.52 | 20.19 | 9.10 | -5% | 113.8 | 666 |
@@ -266,6 +266,19 @@ coefficient of variation and the 90th / 10th percentile ratio of the per-keyfram
 | fr1/desk | 191 | 16.4% | 13.2% | 23.1% | 1.39 | 1.41 | 1.74 | 0 |
 | fr2/xyz | 92 | 8.4% | 7.2% | 1.8% | 1.24 | 1.20 | 1.05 | 0 |
 | fr3/office | 295 | 14.2% | 13.8% | 15.6% | 1.44 | 1.45 | 1.51 | 0 |
+
+The A = 1 odometry runs also record how wrong each scale estimate is and whether the network's scale
+drifts. The estimate error is log(estimate / ideal), where the ideal is the frame's network-to-Kinect
+factor over the one of the depth its keyframe stored. Chaining accumulates the error at each new keyframe.
+The autocorrelation is that of the log network scale across keyframes: near 1 at every lag for a slow
+drift, falling to 0 for variation that does not persist.
+
+| Sequence | Estimate error, new keyframes: mean | std | Estimate error, all frames: std | Network scale autocorrelation: lag 1 | lag 5 | lag 10 | lag 20 |
+|---|---|---|---|---|---|---|---|
+| fr1/xyz | -0.03% | 2.30% | 1.86% | 0.58 | -0.45 | 0.12 | -0.07 |
+| fr1/desk | +0.41% | 5.41% | 3.72% | 0.77 | 0.34 | 0.11 | -0.09 |
+| fr2/xyz | +0.02% | 1.55% | 1.28% | 0.86 | 0.34 | -0.10 | -0.28 |
+| fr3/office | -0.11% | 3.01% | 2.18% | 0.88 | 0.68 | 0.36 | 0.11 |
 
 RGB-only maps (BA + loops, voxel grid + outlier removal, Sim(3)-aligned) against the reference of the
 map-filtering ablation below:

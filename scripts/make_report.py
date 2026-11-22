@@ -255,6 +255,21 @@ def exp2b_tables(data):
                      f"{used05['p90'] / used05['p10']:.2f}", f"{used1['p90'] / used1['p10']:.2f}", f"{missing:.0f}"])
     scale_table = table(header, rows)
 
+    # Diagnostics of the A = 1 runs: how wrong each estimate is, and whether the network's scale drifts.
+    diag_header = ["Sequence", "Estimate error, new keyframes: mean", "std", "Estimate error, all frames: std",
+                   "Network scale autocorrelation: lag 1", "lag 5", "lag 10", "lag 20"]
+    diag_rows = []
+    for seq in SEQUENCES:
+        a1 = data.get((seq, "odo_sp_net_a1"))
+        k = a1.get("keyframe_depth_scale", {}) if a1 else {}
+        if "estimate_log_error_keyframes" not in k or "raw_autocorrelation" not in k:
+            continue
+        kf, frames, ac = k["estimate_log_error_keyframes"], k["estimate_log_error"], k["raw_autocorrelation"]
+        diag_rows.append([SEQ_LABEL[seq], f"{100 * kf['mean']:+.2f}%", f"{100 * kf['std']:.2f}%",
+                          f"{100 * frames['std']:.2f}%"] +
+                         [f"{ac[f'lag{lag}']:.2f}" if f"lag{lag}" in ac else "–" for lag in (1, 5, 10, 20)])
+    diag_table = table(diag_header, diag_rows)
+
     map_rows = []
     for seq in SEQUENCES:
         cells = []
@@ -266,7 +281,7 @@ def exp2b_tables(data):
         map_rows.append([SEQ_LABEL[seq]] + [f"{100 * c['accuracy_mean_m']:.2f} cm" if c else "–" for c in cells] +
                         [f"{100 * c['completeness_5cm']:.1f}%" if c else "–" for c in cells])
     map_header = ["Sequence", "Mean error: off", "0.5", "1 (chain)", "Completeness (5 cm): off", "0.5", "1 (chain)"]
-    return scale_table, table(map_header, map_rows)
+    return scale_table, diag_table, table(map_header, map_rows)
 
 
 def exp3_tables(data):
@@ -497,7 +512,7 @@ def main():
 
     frames = {s: int(data[(s, "odo_orb")]["frames"]) for s in SEQUENCES if (s, "odo_orb") in data}
     bench_table, seq_table = exp3_tables(data)
-    scale_table, align_map_table = exp2b_tables(data)
+    scale_table, diag_table, align_map_table = exp2b_tables(data)
     rgbd_rows = [("Full RGB-D (SuperPoint + edge filter, BA + loops)", "slam_sp_edge"),
                  ("− learned features (ORB)", "slam_orb_edge"),
                  ("− loop closure (BA only)", "ba_sp_edge"),
@@ -568,6 +583,14 @@ coefficient of variation and the 90th / 10th percentile ratio of the per-keyfram
 "Network" is the raw network depth at the keyframes of the A = 1 run.
 
 {scale_table}
+
+The A = 1 odometry runs also record how wrong each scale estimate is and whether the network's scale
+drifts. The estimate error is log(estimate / ideal), where the ideal is the frame's network-to-Kinect
+factor over the one of the depth its keyframe stored. Chaining accumulates the error at each new keyframe.
+The autocorrelation is that of the log network scale across keyframes: near 1 at every lag for a slow
+drift, falling to 0 for variation that does not persist.
+
+{diag_table}
 
 RGB-only maps (BA + loops, voxel grid + outlier removal, Sim(3)-aligned) against the reference of the
 map-filtering ablation below:
