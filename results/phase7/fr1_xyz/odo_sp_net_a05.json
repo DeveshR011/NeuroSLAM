@@ -1,0 +1,130 @@
+{
+  "sequence": "rgbd_dataset_freiburg1_xyz",
+  "features": "superpoint",
+  "depth": "neural",
+  "matcher": "ratio",
+  "backend_matcher": "none",
+  "max_features": 1000,
+  "device": "dml",
+  "depth_edge": 0,
+  "depth_align": 0.5,
+  "tracking": "keyframe",
+  "backend": "off",
+  "frames": 792,
+  "lost": 0,
+  "keyframes": 100,
+  "correspondences": 654.518939,
+  "inliers": 456.79798,
+  "loops": 0,
+  "fps": 7.78527072,
+  "latency_ms": {
+    "load": {
+      "mean": 30.5963378,
+      "p50": 30.3299,
+      "p95": 34.6106,
+      "max": 49.6083,
+      "n": 792
+    },
+    "depth": {
+      "mean": 52.831967,
+      "p50": 52.9761,
+      "p95": 54.9531,
+      "max": 59.3141,
+      "n": 792
+    },
+    "depth_inference": {
+      "mean": 48.2061275,
+      "p50": 48.3973,
+      "p95": 50.0129,
+      "max": 54.1277,
+      "n": 792
+    },
+    "extract": {
+      "mean": 16.8329497,
+      "p50": 16.7549,
+      "p95": 18.7034,
+      "max": 32.983,
+      "n": 792
+    },
+    "extract_inference": {
+      "mean": 16.4482527,
+      "p50": 16.3802,
+      "p95": 18.307,
+      "max": 31.933,
+      "n": 792
+    },
+    "track": {
+      "mean": 13.4569037,
+      "p50": 11.902,
+      "p95": 23.2461,
+      "max": 29.356,
+      "n": 792
+    },
+    "backend_per_kf": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "map_per_kf": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "total": {
+      "mean": 113.718158,
+      "p50": 113.1082,
+      "p95": 124.1975,
+      "max": 148.7439,
+      "n": 792
+    }
+  },
+  "depth_raw": {
+    "abs_rel": 0.496780475,
+    "rmse_m": 0.605086715,
+    "delta1": 0.0498749788,
+    "scale": 1
+  },
+  "depth_scaled": {
+    "abs_rel": 0.0606342485,
+    "rmse_m": 0.156170011,
+    "delta1": 0.943365621,
+    "scale": 0.667030233
+  },
+  "keyframe_depth_scale": {
+    "raw": {
+      "mean": 0.671888689,
+      "cv": 0.0768103609,
+      "p10": 0.607256823,
+      "p90": 0.738153877
+    },
+    "used": {
+      "mean": 0.67290431,
+      "cv": 0.0616067046,
+      "p10": 0.61651445,
+      "p90": 0.719239323
+    },
+    "missing_estimates": 0
+  },
+  "odometry": {
+    "ate_m": 0.146098977,
+    "ate_max_m": 0.248894184,
+    "ate_sim3_m": 0.0594083328,
+    "sim3_scale": 0.569396018,
+    "rpe_trans_m": 0.144505461,
+    "rpe_rot_deg": 1.59820967,
+    "pairs": 790
+  },
+  "final": {
+    "ate_m": 0.146098977,
+    "ate_max_m": 0.248894184,
+    "ate_sim3_m": 0.0594083328,
+    "sim3_scale": 0.569396018,
+    "rpe_trans_m": 0.144505461,
+    "rpe_rot_deg": 1.59820967,
+    "pairs": 790
+  }
+}

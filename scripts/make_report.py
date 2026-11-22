@@ -53,6 +53,11 @@ CONFIGS = {
     "odo_sp_lg_512": ("SuperPoint 512 keypoints + LightGlue, odometry", "kinect"),
     "slam_sp_512": ("SuperPoint 512 keypoints, BA + loops", "kinect"),
     "slam_sp_lg_512": ("SuperPoint 512 keypoints + LightGlue, BA + loops", "kinect"),
+    # Phase 9: per-keyframe scale alignment of the network depth (--depth-align A).
+    "odo_sp_net_a05": ("SuperPoint + network depth, scale aligned (0.5), odometry", "net"),
+    "odo_sp_net_a1": ("SuperPoint + network depth, scale chained (1), odometry", "net"),
+    "slam_sp_net_a05": ("SuperPoint + network depth, scale aligned (0.5), BA + loops", "net"),
+    "slam_sp_net_a1": ("SuperPoint + network depth, scale chained (1), BA + loops", "net"),
 }
 
 # Experiment 1c: each system with the ratio test (first, the baseline) and LightGlue.
@@ -74,6 +79,14 @@ CAP_GROUPS = [
     ("BA + loops, Kinect depth (SE(3))", "ate_m",
      [("ratio test, 1000", "slam_sp"), ("ratio test, 512", "slam_sp_512"), ("LightGlue, 1000", "slam_sp_lg"),
       ("LightGlue, 512", "slam_sp_lg_512")]),
+]
+
+# Experiment 2b (Phase 9): network depth with its per-keyframe scale aligned (baseline: off).
+ALIGN_GROUPS = [
+    ("Odometry, network depth (Sim(3))", "ate_sim3_m",
+     [("off", "odo_sp_net"), ("0.5", "odo_sp_net_a05"), ("1 (chain)", "odo_sp_net_a1")]),
+    ("BA + loops, network depth (Sim(3))", "ate_sim3_m",
+     [("off", "slam_sp_net"), ("0.5", "slam_sp_net_a05"), ("1 (chain)", "slam_sp_net_a1")]),
 ]
 
 # Reference palette (dataviz skill, light mode): categorical slots in fixed order.
@@ -225,6 +238,37 @@ def exp2_table(data):
     return table(header, rows)
 
 
+def exp2b_tables(data):
+    """Keyframe depth scale against the Kinect (spread within each sequence), and the RGB-only maps."""
+    header = ["Sequence", "Keyframes", "CV: network", "CV: 0.5", "CV: 1 (chain)", "p90 / p10: network",
+              "p90 / p10: 0.5", "p90 / p10: 1 (chain)", "Tracked frames without an estimate"]
+    rows = []
+    for seq in SEQUENCES:
+        a05, a1 = data.get((seq, "odo_sp_net_a05")), data.get((seq, "odo_sp_net_a1"))
+        if not a05 or not a1 or "keyframe_depth_scale" not in a1:
+            continue
+        raw, used05, used1 = (a1["keyframe_depth_scale"]["raw"], a05["keyframe_depth_scale"]["used"],
+                              a1["keyframe_depth_scale"]["used"])
+        missing = a05["keyframe_depth_scale"]["missing_estimates"] + a1["keyframe_depth_scale"]["missing_estimates"]
+        rows.append([SEQ_LABEL[seq], f"{a1['keyframes']:.0f}", f"{100 * raw['cv']:.1f}%", f"{100 * used05['cv']:.1f}%",
+                     f"{100 * used1['cv']:.1f}%", f"{raw['p90'] / raw['p10']:.2f}",
+                     f"{used05['p90'] / used05['p10']:.2f}", f"{used1['p90'] / used1['p10']:.2f}", f"{missing:.0f}"])
+    scale_table = table(header, rows)
+
+    map_rows = []
+    for seq in SEQUENCES:
+        cells = []
+        for cfg in ["slam_sp_net", "slam_sp_net_a05", "slam_sp_net_a1"]:
+            m = data.get((seq, cfg))
+            cells.append(m["map"]["filtered"] if m and "map" in m else None)
+        if not any(cells):
+            continue
+        map_rows.append([SEQ_LABEL[seq]] + [f"{100 * c['accuracy_mean_m']:.2f} cm" if c else "–" for c in cells] +
+                        [f"{100 * c['completeness_5cm']:.1f}%" if c else "–" for c in cells])
+    map_header = ["Sequence", "Mean error: off", "0.5", "1 (chain)", "Completeness (5 cm): off", "0.5", "1 (chain)"]
+    return scale_table, table(map_header, map_rows)
+
+
 def exp3_tables(data):
     rows = []
     pattern = re.compile(r"^(\S+)\s+(cpu|dml)\s+(\d+x\d+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)")
@@ -298,7 +342,7 @@ def loop_table(data):
     header = ["Configuration"] + [SEQ_LABEL[s] for s in SEQUENCES]
     rows = []
     for cfg in ["slam_sp_edge", "slam_orb_edge", "slam_sp", "slam_sp_lgt", "slam_sp_lgb", "slam_sp_lg", "slam_sp_512",
-                "slam_sp_lg_512", "slam_sp_net", "slam_orb_net", "slam_sp_lg_net"]:
+                "slam_sp_lg_512", "slam_sp_net", "slam_orb_net", "slam_sp_lg_net", "slam_sp_net_a05", "slam_sp_net_a1"]:
         cells = []
         for seq in SEQUENCES:
             m = data.get((seq, cfg))
@@ -375,9 +419,12 @@ SHORT = {
     "odo_sp_lg_net": "SP+LG+net odo", "slam_sp_lg_net": "SP+LG+net full",
     "slam_sp_lgb": "SP+LG backend full", "odo_sp_512": "SP512 odo", "odo_sp_lg_512": "SP512+LG odo",
     "slam_sp_512": "SP512 full", "slam_sp_lg_512": "SP512+LG full",
+    "odo_sp_net_a05": "SP+net align0.5 odo", "odo_sp_net_a1": "SP+net chain odo",
+    "slam_sp_net_a05": "SP+net align0.5 full", "slam_sp_net_a1": "SP+net chain full",
 }
 # Variants shown only in the Experiment 1c / 1d tables; in the scatter they would sit on other points.
-SCATTER_SKIP = {"slam_sp_lgt", "slam_sp_lgb", "odo_sp_512", "slam_sp_512"}
+SCATTER_SKIP = {"slam_sp_lgt", "slam_sp_lgb", "odo_sp_512", "slam_sp_512",
+                "odo_sp_net_a05", "odo_sp_net_a1", "slam_sp_net_a05", "slam_sp_net_a1"}
 # Points that land on top of each other in the scatter get their labels pushed apart.
 LABEL_OFFSET = {"ORB odo": (0, 8, "center"), "ORB+edge odo": (-18, -16, "center"), "SP full": (-6, -12, "right")}
 
@@ -450,6 +497,7 @@ def main():
 
     frames = {s: int(data[(s, "odo_orb")]["frames"]) for s in SEQUENCES if (s, "odo_orb") in data}
     bench_table, seq_table = exp3_tables(data)
+    scale_table, align_map_table = exp2b_tables(data)
     rgbd_rows = [("Full RGB-D (SuperPoint + edge filter, BA + loops)", "slam_sp_edge"),
                  ("− learned features (ORB)", "slam_orb_edge"),
                  ("− loop closure (BA only)", "ba_sp_edge"),
@@ -506,6 +554,25 @@ Depth scores are the mean over all frames of each sequence; "scaled" is after
 one median scale factor per frame. The ATE columns are RGB-only odometry.
 
 {exp2_table(data)}
+
+### Experiment 2b (Phase 9): aligning the network depth's scale per keyframe
+`--depth-align A` multiplies each new keyframe's depth by e^A, where e is the median, over its PnP inliers, of
+the depth the current keyframe predicts divided by the frame's own depth. A = 1 chains every keyframe to the
+first one's scale; A = 0.5 pulls each keyframe halfway back to the network's own scale. "off" is the
+Experiment 2 / Phase 7 run.
+
+{matcher_table(data, ALIGN_GROUPS, "Alignment A", "off")}
+
+Spread of the keyframes' depth scale against the Kinect within each sequence (odometry runs): the
+coefficient of variation and the 90th / 10th percentile ratio of the per-keyframe median scale factor.
+"Network" is the raw network depth at the keyframes of the A = 1 run.
+
+{scale_table}
+
+RGB-only maps (BA + loops, voxel grid + outlier removal, Sim(3)-aligned) against the reference of the
+map-filtering ablation below:
+
+{align_map_table}
 
 ### Experiment 3: CPU vs DirectML inference
 `neuroslam_bench` (50 iterations on the first fr1/desk frame; the inputs are fixed-size, so the numbers

@@ -3,11 +3,12 @@
 //
 // Scripted use (all optional):
 //   neuroslam_studio [--dataset DIR] [--features orb|superpoint] [--matcher ratio|lightglue] [--depth sensor|neural]
-//                    [--device cpu|dml] [--backend off|ba|loops] [--drop-frames] [--no-pacing]
+//                    [--depth-align A] [--device cpu|dml] [--backend off|ba|loops] [--drop-frames] [--no-pacing]
 //                    [--models DIR] [--load-session FILE]
 //                    [--autorun] [--save-session FILE] [--export-map FILE.ply|.pcd]
 //                    [--screenshot FILE.png] [--quit-when-done]
 
+#include <algorithm>
 #include <filesystem>
 
 #include <QApplication>
@@ -86,6 +87,8 @@ int main(int argc, char** argv) {
   const QCommandLineOption features(QStringLiteral("features"), "orb | superpoint.", "NAME");
   const QCommandLineOption matcher(QStringLiteral("matcher"), "ratio | lightglue (SuperPoint only).", "NAME");
   const QCommandLineOption depth(QStringLiteral("depth"), "sensor | neural.", "NAME");
+  const QCommandLineOption depth_align(QStringLiteral("depth-align"),
+                                       "Neural depth: rescale each keyframe's depth by its scale estimate^A, 0..1.", "A");
   const QCommandLineOption device(QStringLiteral("device"), "cpu | dml.", "NAME");
   const QCommandLineOption backend(QStringLiteral("backend"), "off | ba | loops.", "MODE");
   const QCommandLineOption drop_frames(QStringLiteral("drop-frames"), "Real-time mode: drop frames when tracking falls behind.");
@@ -97,8 +100,8 @@ int main(int argc, char** argv) {
   const QCommandLineOption export_map(QStringLiteral("export-map"), "Export the map when the run ends.", "FILE");
   const QCommandLineOption screenshot(QStringLiteral("screenshot"), "Save a window screenshot when the run ends.", "FILE");
   const QCommandLineOption quit(QStringLiteral("quit-when-done"), "Exit when the run ends (code 0 if it finished).");
-  parser.addOptions({dataset, features, matcher, depth, device, backend, drop_frames, no_pacing, models, load_session, autorun,
-                     save_session, export_map, screenshot, quit});
+  parser.addOptions({dataset, features, matcher, depth, depth_align, device, backend, drop_frames, no_pacing, models,
+                     load_session, autorun, save_session, export_map, screenshot, quit});
   parser.process(app);
 
   LaunchOptions options;
@@ -110,6 +113,7 @@ int main(int argc, char** argv) {
   if (parser.isSet(features)) config.features = parser.value(features).toStdString();
   if (parser.isSet(matcher)) config.matcher = parser.value(matcher).toStdString();
   if (parser.isSet(depth)) config.depth = parser.value(depth).toStdString();
+  if (parser.isSet(depth_align)) config.depth_align = std::clamp(parser.value(depth_align).toDouble(), 0.0, 1.0);
   if (parser.isSet(device)) config.device = parser.value(device) == "cpu" ? Device::Cpu : Device::DirectML;
   if (parser.isSet(backend)) {
     config.slam = parser.value(backend) != "off";

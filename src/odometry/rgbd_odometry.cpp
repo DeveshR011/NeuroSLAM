@@ -1,6 +1,8 @@
 #include "odometry/rgbd_odometry.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <cstddef>
 #include <limits>
 #include <numbers>
 
@@ -31,9 +33,13 @@ RgbdOdometry::RgbdOdometry(const CameraIntrinsics& camera, const OdometryParams&
     : camera_(camera), params_(params), matcher_(matcher) {}
 
 RgbdOdometry::Keyframe RgbdOdometry::makeKeyframe(const RgbdFrame& frame, const Features& features,
-                                                  const Pose& T_world_cam) const {
+                                                  const Pose& T_world_cam, double depth_scale) const {
   return Keyframe{frame.id, features, matcher_ ? keypointPositions(features.keypoints) : std::vector<cv::Point2f>{},
-                  frame.depth, T_world_cam};
+                  depth_scale == 1.0 ? frame.depth : cv::Mat(frame.depth * depth_scale), T_world_cam};
+}
+
+double RgbdOdometry::appliedDepthScale() const {
+  return params_.depth_scale_alignment > 0.0 ? std::pow(last_depth_scale_, params_.depth_scale_alignment) : 1.0;
 }
 
 bool RgbdOdometry::needsNewKeyframe(const Pose& T_kf_cur, int inliers) const {
@@ -45,8 +51,9 @@ bool RgbdOdometry::needsNewKeyframe(const Pose& T_kf_cur, int inliers) const {
 TrackResult RgbdOdometry::track(const RgbdFrame& frame, const Features& features) {
   TrackResult result;
   if (!keyframe_) {
-    keyframe_ = makeKeyframe(frame, features, Pose::Identity());
+    keyframe_ = makeKeyframe(frame, features, Pose::Identity(), 1.0);  // defines the map's depth scale
     last_pose_ = Pose::Identity();
+    last_depth_scale_ = 1.0;
     result.status = TrackStatus::Initialized;
     result.is_keyframe = true;
     result.reference_id = frame.id;
@@ -78,8 +85,10 @@ TrackResult RgbdOdometry::track(const RgbdFrame& frame, const Features& features
   }
   result.correspondences = static_cast<int>(cur_pixels.size());
 
-  const auto pnp = estimatePosePnp(backProject(camera_, kf_pixels, kf_depths), cur_pixels, camera_, params_.pnp);
+  const std::vector<Eigen::Vector3d> kf_points = backProject(camera_, kf_pixels, kf_depths);
+  const auto pnp = estimatePosePnp(kf_points, cur_pixels, camera_, params_.pnp);
   if (!pnp) {
+    result.depth_scale = appliedDepthScale();
     result.status = TrackStatus::Lost;
     result.T_world_cam = last_pose_;
     result.T_ref_cam = keyframe_->T_world_cam.inverse() * last_pose_;
@@ -97,8 +106,28 @@ TrackResult RgbdOdometry::track(const RgbdFrame& frame, const Features& features
     for (const int i : pnp->inliers) result.inlier_matches.emplace_back(kf_pixels[i], cur_pixels[i]);
   }
 
+  // Depth scale against the keyframe: where the keyframe says each inlier is,
+  // over where this frame's own depth says it is.
+  std::vector<double> ratios;
+  ratios.reserve(pnp->inliers.size());
+  for (const int i : pnp->inliers) {
+    const double z_kf = (pnp->T_cur_ref * kf_points[i]).z();
+    const double z_cur = depthAt(frame.depth, cur_pixels[i]);
+    if (z_cur < params_.min_depth_m || z_cur > params_.max_depth_m || z_kf <= 0.0) continue;
+    ratios.push_back(z_kf / z_cur);
+  }
+  if (!ratios.empty() && static_cast<int>(ratios.size()) >= params_.depth_scale_min_samples) {
+    const auto mid = ratios.begin() + static_cast<std::ptrdiff_t>(ratios.size() / 2);
+    std::nth_element(ratios.begin(), mid, ratios.end());
+    result.depth_scale_estimate = *mid;
+    // Every keyframe is at the map's scale when aligning, so an estimate
+    // against any of them is a fallback for a later frame without one.
+    last_depth_scale_ = result.depth_scale_estimate;
+  }
+  result.depth_scale = appliedDepthScale();
+
   if (needsNewKeyframe(T_kf_cur, result.inliers)) {
-    keyframe_ = makeKeyframe(frame, features, result.T_world_cam);
+    keyframe_ = makeKeyframe(frame, features, result.T_world_cam, result.depth_scale);
     result.is_keyframe = true;
   }
   return result;

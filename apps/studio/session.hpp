@@ -44,6 +44,7 @@ struct SessionConfig {
   bool loops = true;                 // loop closure (needs models/vocab_<features>.bin)
   int ba_window = 8;
   double depth_edge = 0.0;
+  double depth_align = 0.0;          // OdometryParams::depth_scale_alignment (for neural depth), 0 = off
   bool every_frame = true;           // true: no frame is dropped (same result as neuroslam_vo)
   bool pacing = true;                // replay at `fps`; false = as fast as frames load
   double fps = 30.0;

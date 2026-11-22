@@ -312,6 +312,7 @@ void Session::work(SessionConfig cfg) {
     }
     OdometryParams odometry_params;
     odometry_params.depth_edge_threshold = cfg.depth_edge;
+    odometry_params.depth_scale_alignment = cfg.depth_align;
     odometry_params.record_matches = true;
     run->odometry.emplace(run->camera, odometry_params, run->track_lightglue ? &*run->track_lightglue : nullptr);
     if (cfg.slam) {
@@ -386,12 +387,13 @@ void Session::work(SessionConfig cfg) {
     };
     stages.keyframe = [&](const RgbdFrame& frame, const Features& features, const TrackResult& result) {
       const Stopwatch t;
+      // Same depth as the odometry's keyframe, i.e. with its scale correction.
+      const cv::Mat depth = result.depth_scale == 1.0 ? frame.depth : cv::Mat(frame.depth * result.depth_scale);
       if (r.backend) {
-        r.backend->addKeyframe(
-            {frame.id, frame.timestamp, features, frame.depth, result.reference_id, result.T_ref_cam});
+        r.backend->addKeyframe({frame.id, frame.timestamp, features, depth, result.reference_id, result.T_ref_cam});
       }
-      r.clouds.add(frame.id, frame.color, frame.depth, r.camera, result.T_world_cam);
-      PointCloud display = cloudFromRgbd(frame.color, frame.depth, r.camera, Pose::Identity(), kDisplayCloudStride);
+      r.clouds.add(frame.id, frame.color, depth, r.camera, result.T_world_cam);
+      PointCloud display = cloudFromRgbd(frame.color, depth, r.camera, Pose::Identity(), kDisplayCloudStride);
       r.keyframe_ids.push_back(frame.id);
 
       std::unordered_map<std::uint64_t, Pose> poses;

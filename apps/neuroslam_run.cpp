@@ -17,6 +17,8 @@
 //     --models DIR       ONNX models and vocabularies             (default models)
 //     --depth-height N   depth network input height              (default 392)
 //     --depth-edge R     skip keypoints on depth edges           (default 0 = off)
+//     --depth-align A    rescale each keyframe's depth by its scale estimate^A against the
+//                        current keyframe, 0..1 (for --depth neural; default 0 = off)
 //     --slam             backend thread: local BA + loop closure
 //     --ba-window N      (default 8)   --no-loops   --vocab FILE
 //     --capture-queue N  capture queue capacity (drop-oldest)    (default 2)
@@ -78,6 +80,7 @@ struct Options {
   fs::path models = "models";
   int depth_height = 392;
   double depth_edge = 0.0;
+  double depth_align = 0.0;
   bool slam = false;
   int ba_window = 8;
   bool loops = true;
@@ -110,6 +113,7 @@ Options parseArgs(int argc, char** argv) {
     else if (arg == "--models") o.models = value();
     else if (arg == "--depth-height") o.depth_height = std::stoi(value());
     else if (arg == "--depth-edge") o.depth_edge = std::stod(value());
+    else if (arg == "--depth-align") o.depth_align = std::stod(value());
     else if (arg == "--slam") o.slam = true;
     else if (arg == "--ba-window") o.ba_window = std::stoi(value());
     else if (arg == "--no-loops") o.loops = false;
@@ -125,6 +129,7 @@ Options parseArgs(int argc, char** argv) {
   if (o.features != "orb" && o.features != "superpoint") throw std::invalid_argument("--features: orb | superpoint");
   if (o.depth != "sensor" && o.depth != "neural") throw std::invalid_argument("--depth: sensor | neural");
   if (o.max_features < 1) throw std::invalid_argument("--max-features must be positive");
+  if (o.depth_align < 0.0 || o.depth_align > 1.0) throw std::invalid_argument("--depth-align: 0..1");
   if (o.backend_matcher.empty()) o.backend_matcher = o.matcher;
   for (const auto& m : {o.matcher, o.backend_matcher}) {
     if (m != "ratio" && m != "lightglue") throw std::invalid_argument("--matcher: ratio | lightglue");
@@ -175,9 +180,10 @@ int run(const Options& opt) {
     replay.emplace(std::move(sequence), ro);
     capture = [&] { return replay->next(); };
   }
-  std::printf("Config    features=%s max-features=%d matcher=%s depth=%s device=%s backend=%s capture-queue=%zu\n",
+  std::printf("Config    features=%s max-features=%d matcher=%s depth=%s device=%s depth-align=%.2f backend=%s "
+              "capture-queue=%zu\n",
               opt.features.c_str(), opt.max_features, opt.matcher.c_str(), opt.depth.c_str(), deviceName(opt.device),
-              !opt.slam ? "off" : opt.loops ? "ba+loops" : "ba", opt.capture_queue);
+              opt.depth_align, !opt.slam ? "off" : opt.loops ? "ba+loops" : "ba", opt.capture_queue);
 
   // Perception (one thread): optional depth network, then features.
   std::optional<OrbExtractor> orb;
@@ -200,6 +206,7 @@ int run(const Options& opt) {
 
   OdometryParams odometry_params;
   odometry_params.depth_edge_threshold = opt.depth_edge;
+  odometry_params.depth_scale_alignment = opt.depth_align;
   RgbdOdometry odometry(camera, odometry_params, track_lightglue ? &*track_lightglue : nullptr);
 
   std::optional<Vocabulary> vocabulary;
@@ -223,10 +230,12 @@ int run(const Options& opt) {
   stages.track = [&](const RgbdFrame& frame, const Features& features) { return odometry.track(frame, features); };
   if (backend || !opt.map.empty()) {
     stages.keyframe = [&](const RgbdFrame& frame, const Features& features, const TrackResult& result) {
+      // Same depth as the odometry's keyframe, i.e. with its scale correction.
+      const cv::Mat depth = result.depth_scale == 1.0 ? frame.depth : cv::Mat(frame.depth * result.depth_scale);
       if (backend) {
-        backend->addKeyframe({frame.id, frame.timestamp, features, frame.depth, result.reference_id, result.T_ref_cam});
+        backend->addKeyframe({frame.id, frame.timestamp, features, depth, result.reference_id, result.T_ref_cam});
       }
-      if (!opt.map.empty()) clouds.add(frame.id, frame.color, frame.depth, camera, result.T_world_cam);
+      if (!opt.map.empty()) clouds.add(frame.id, frame.color, depth, camera, result.T_world_cam);
     };
   }
   PipelineConfig config;
@@ -318,7 +327,7 @@ int main(int argc, char** argv) {
               << "\nusage: neuroslam_run --source tum:DIR|camera:N [--calib FILE] [--fps F] [--duration S]"
               << " [--pingpong] [--no-pacing] [--features orb|superpoint] [--matcher ratio|lightglue]"
               << " [--backend-matcher ratio|lightglue] [--max-features N] [--depth sensor|neural] [--device cpu|dml]"
-              << " [--models DIR] [--depth-height N] [--depth-edge R] [--slam] [--ba-window N] [--no-loops]"
+              << " [--models DIR] [--depth-height N] [--depth-edge R] [--depth-align A] [--slam] [--ba-window N] [--no-loops]"
               << " [--vocab FILE] [--capture-queue N] [--out FILE] [--map FILE]\n";
     return 2;
   } catch (const std::exception& e) {

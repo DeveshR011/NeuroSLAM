@@ -14,6 +14,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
@@ -91,6 +92,7 @@ class MainWindow : public QMainWindow {
   QComboBox* features_combo_ = nullptr;
   QComboBox* matcher_combo_ = nullptr;
   QComboBox* depth_combo_ = nullptr;
+  QDoubleSpinBox* depth_align_spin_ = nullptr;
   QComboBox* device_combo_ = nullptr;
   QComboBox* backend_combo_ = nullptr;
   QCheckBox* every_frame_check_ = nullptr;

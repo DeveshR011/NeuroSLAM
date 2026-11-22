@@ -14,6 +14,7 @@ Module names refer to [ARCHITECTURE.md](ARCHITECTURE.md).
 | 6 | Qt6 Perception Studio | apps/studio | ✅ done (webcam path untested in the GUI) |
 | 7 | Experiments + ablations report | scripts, eval | ✅ done (4 sequences, [EXPERIMENTS.md](EXPERIMENTS.md)) |
 | 8 | LightGlue matching | features (LightGlue), odometry, backend | ✅ done (odometry −25% with 512 keypoints, full system unchanged; ratio test stays default) |
+| 9 | Scale alignment for network depth | odometry, apps | ✅ done (no gain on average: fr2/xyz −42%, fr1/desk +68% in the full system; off by default) |
 
 **Setup for all results below:** TUM RGB-D `freiburg1_xyz` (792 associated
 frames; from Phase 4 also `freiburg3_long_office_household`, 2,488 frames
@@ -462,3 +463,60 @@ Below 512 the fixed keyframe rule (a new keyframe below 150 inliers) takes over:
 - **Timing varies between sessions on this laptop** (an i7-13700HX with performance and efficiency cores, and an RTX 4050). Back-to-back benchmark runs gave 34–49 ms for LightGlue at 1000 keypoints on the GPU and 0.2–1.7 s on the CPU; thread placement on the two core types is the likely cause, but this was not proven. The per-run inference times in the metrics files were steadier: 39–40 ms on 2026-11-21, 34.8 ms for a rerun on 2026-11-22.
 - **Not tested:** LightGlue's other exports, such as fp16 or other opsets, which would need another download; and a learned matcher for ORB.
 - **The threaded runtime shares one GPU** between SuperPoint and two LightGlue sessions. In `neuroslam_run`, perception rose to 70 ms p50, against about 12 ms for SuperPoint alone, and backend window matching to 540 ms p50.
+
+## Phase 9: Scale alignment for network depth ✅
+**Goal:** network depth is the largest error left in RGB-only mode (Phase 7, finding 4): the full system reaches 8.62 cm Sim(3) ATE with Depth Anything V2 against 1.33 cm with the Kinect. The network's scale varies within a sequence, and one Sim(3) alignment cannot absorb that. Correct each new keyframe's depth scale against the depth the map already has, with no new model.
+
+**Built.**
+- `RgbdOdometry` estimates, for every tracked frame, the scale of its depth against its keyframe: the median, over at least 20 PnP inliers with valid depth, of the depth the keyframe predicts (through the PnP pose) divided by the frame's own depth (`TrackResult::depth_scale_estimate`).
+- `OdometryParams::depth_scale_alignment` (A, 0..1, default 0 = off). A new keyframe stores its depth multiplied by the latest estimate^A (`TrackResult::depth_scale`), and the apps give the backend and the map the same rescaled depth (ADR-018). A = 1 chains every keyframe to the first one's scale.
+- `--depth-align A` in `neuroslam_vo` and `neuroslam_run`. The studio has a "Scale alignment" box (neural depth only) and a `--depth-align A` option, and saves the value in session files.
+- `neuroslam_vo` scores the scale against the Kinect:
+  - each keyframe's network-to-Kinect factor, raw and as stored (CV, p10, p90);
+  - the autocorrelation of the raw factor across keyframes;
+  - the error of the estimates (`keyframe_depth_scale` in the metrics).
+- Four configurations (Experiment 2b): odometry and BA + loops, each with A = 0.5 and A = 1. That adds 16 runs, for 108 in `results/phase7/`.
+- Tests:
+  - A frame whose depth reads 25% too far gets an estimate of 1/1.25, and with alignment off nothing is rescaled.
+  - At A = 1, a keyframe whose depth reads 30% too far is brought back to the map's scale, and the poses match ground truth to 1 mm.
+  - At A = 0.5, the keyframe is rescaled by the square root of the estimate.
+  - 65/65 tests pass.
+
+### Exit criterion: keyframe scale spread and RGB-only ATE on four sequences
+**Met, with a negative result.** Details are in [EXPERIMENTS.md](EXPERIMENTS.md), Experiment 2b and finding 9.
+
+Sim(3) ATE RMSE in cm, SuperPoint + network depth. "Change" is the geometric mean over sequences against no alignment.
+
+| System | Alignment A | fr1/xyz | fr1/desk | fr2/xyz | fr3/office | Mean | Change |
+|---|---|---|---|---|---|---|---|
+| Odometry | off | 3.64 | 13.65 | 3.79 | 58.75 | 19.96 | – |
+| | 0.5 | 5.94 | 15.46 | 4.49 | 63.13 | 22.26 | +24% |
+| | 1 (chain) | 5.67 | 21.31 | 3.03 | 86.63 | 29.16 | +30% |
+| BA + loops | off | 1.72 | 7.27 | 4.33 | 21.15 | 8.62 | – |
+| | 0.5 | 1.56 | 7.53 | 4.66 | 21.94 | 8.92 | +1% |
+| | 1 (chain) | 1.49 | 12.20 | 2.52 | 20.19 | 9.10 | −5% |
+
+The keyframes' depth scale against the Kinect, from the A = 1 odometry runs:
+
+| | fr1/xyz | fr1/desk | fr2/xyz | fr3/office |
+|---|---|---|---|---|
+| Keyframes | 88 | 191 | 92 | 295 |
+| Network scale, CV | 6.8% | 16.4% | 8.4% | 14.2% |
+| Stored scale with A = 1, CV | 4.9% | 23.1% | 1.8% | 15.6% |
+| Estimate error per new keyframe (std) | 2.3% | 5.4% | 1.5% | 3.0% |
+| Autocorrelation of the network scale, lag 1 / lag 20 | 0.58 / −0.07 | 0.77 / −0.09 | 0.86 / −0.28 | 0.88 / 0.11 |
+
+**Findings**
+1. **The premise was wrong: the network's scale does not drift.** It varies by 7–16% between keyframes, but it comes back. Its autocorrelation falls from 0.6–0.9 between neighbouring keyframes to about 0 twenty keyframes apart.
+2. **The estimator is unbiased** (mean error within ±0.5%), and its error grows with motion: 1.5% per keyframe on fr2/xyz, 5.4% on fr1/desk.
+3. **Chaining (A = 1) accumulates those errors.**
+   - On fr2/xyz (92 slow keyframes), the stored scale stays within a CV of 1.8% instead of 8.4%. ATE drops by 20% for odometry and 42% for the full system.
+   - On fr1/desk (191 fast keyframes), the scale walks from 0.72 to 0.33. ATE rises by 56% for odometry and 68% for the full system.
+4. **A = 0.5 gains nothing:** +24% for odometry, +1% for the full system.
+5. **Decision:** alignment stays off by default (`--depth-align 0`). `--depth-align 1` is an option for slow, short sequences.
+
+### Scope notes
+- **One run per cell.** Full-system differences below about 1 cm per sequence are within noise.
+- **Not tried: a per-keyframe scale in the backend.** A scale variable per keyframe in BA would be constrained by the window's geometry, a prior toward the network's own scale, and loop closures. It does not chain pairwise estimates, so it is the natural next step.
+- **Where the diagnostics come from.** The estimate errors and autocorrelations come from the A = 1 runs' logs, through a temporary diagnostic print. `neuroslam_vo` now computes and records the same quantities, but the committed metrics files predate that and do not have them.
+- **Timing.** The aligned runs took 69–114 ms per frame, against 60–90 ms for the Phase 7 runs made on another day. The alignment itself adds one median over the inliers per frame; the difference was not investigated.

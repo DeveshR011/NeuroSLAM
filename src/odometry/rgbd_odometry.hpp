@@ -33,6 +33,14 @@ struct OdometryParams {
 
   PnpParams pnp;
 
+  // Rescale each new keyframe's depth by estimate^alignment before it becomes
+  // the tracking reference (TrackResult::depth_scale). 1 chains every
+  // keyframe to the first one's scale, so estimation errors accumulate; below
+  // 1, each keyframe is also pulled back toward its depth's own scale. 0 = off.
+  // For network depth, whose scale varies from frame to frame.
+  double depth_scale_alignment = 0.0;
+  int depth_scale_min_samples = 20;  // PnP inliers with valid depth in the current frame
+
   // Fill TrackResult::inlier_matches (for display; costs a copy per frame).
   bool record_matches = false;
 
@@ -64,6 +72,17 @@ struct TrackResult {
   std::uint64_t reference_id = 0;
   Pose T_ref_cam = Pose::Identity();
 
+  // Scale of this frame's depth relative to the keyframe's: the median, over
+  // PnP inliers, of the keyframe point's depth seen from the current pose
+  // divided by the current frame's own depth at the matched pixel. 0 when not
+  // estimated (first frame, lost, or fewer than depth_scale_min_samples).
+  double depth_scale_estimate = 0.0;
+  // Factor to multiply this frame's depth by wherever it is used downstream
+  // (backend, map): estimate^OdometryParams::depth_scale_alignment, using the
+  // last valid estimate if this frame has none; 1 when alignment is off. A
+  // keyframe's stored depth already carries it.
+  double depth_scale = 1.0;
+
   // PnP inliers as (keyframe pixel, current pixel), if OdometryParams::record_matches.
   std::vector<std::pair<cv::Point2f, cv::Point2f>> inlier_matches;
 };
@@ -92,13 +111,16 @@ class RgbdOdometry {
   };
 
   bool needsNewKeyframe(const Pose& T_kf_cur, int inliers) const;
-  Keyframe makeKeyframe(const RgbdFrame& frame, const Features& features, const Pose& T_world_cam) const;
+  Keyframe makeKeyframe(const RgbdFrame& frame, const Features& features, const Pose& T_world_cam,
+                        double depth_scale) const;
+  double appliedDepthScale() const;
 
   CameraIntrinsics camera_;
   OdometryParams params_;
   FeatureMatcher* matcher_;
   std::optional<Keyframe> keyframe_;
   Pose last_pose_ = Pose::Identity();
+  double last_depth_scale_ = 1.0;  // last valid estimate, the fallback when aligning
 };
 
 }  // namespace neuroslam

@@ -8,6 +8,7 @@
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QFile>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -199,12 +200,23 @@ QWidget* MainWindow::buildControls() {
   depth_combo_ = new QComboBox;
   depth_combo_->addItem("Sensor (Kinect)", "sensor");
   depth_combo_->addItem("Neural (Depth Anything V2)", "neural");
+  connect(depth_combo_, &QComboBox::currentIndexChanged, this, [this] { updateControls(); });
+  depth_align_spin_ = new QDoubleSpinBox;
+  depth_align_spin_->setRange(0.0, 1.0);
+  depth_align_spin_->setSingleStep(0.25);
+  depth_align_spin_->setDecimals(2);
+  depth_align_spin_->setSpecialValueText("off");
+  depth_align_spin_->setToolTip("Neural depth only: rescale each new keyframe's depth by estimate^A, the scale\n"
+                                "measured against the current keyframe. 1 chains every keyframe to the first\n"
+                                "one's scale: it helps slow motion (fr2/xyz) but its errors accumulate on fast\n"
+                                "motion (fr1/desk), so it is off by default (docs/EXPERIMENTS.md, Experiment 2b).");
   device_combo_ = new QComboBox;
   device_combo_->addItem("DirectML", "dml");
   device_combo_->addItem("CPU", "cpu");
   perception_layout->addRow("Features", features_combo_);
   perception_layout->addRow("Matcher", matcher_combo_);
   perception_layout->addRow("Depth", depth_combo_);
+  perception_layout->addRow("Scale alignment", depth_align_spin_);
   perception_layout->addRow("Device", device_combo_);
   settings->addWidget(perception);
 
@@ -322,6 +334,7 @@ void MainWindow::applyConfig(const SessionConfig& c) {
   features_combo_->setCurrentIndex(std::max(0, features_combo_->findData(QString::fromStdString(c.features))));
   matcher_combo_->setCurrentIndex(std::max(0, matcher_combo_->findData(QString::fromStdString(c.matcher))));
   depth_combo_->setCurrentIndex(std::max(0, depth_combo_->findData(QString::fromStdString(c.depth))));
+  depth_align_spin_->setValue(c.depth_align);
   device_combo_->setCurrentIndex(c.device == Device::Cpu ? 1 : 0);
   backend_combo_->setCurrentIndex(!c.slam ? 0 : c.loops ? 2 : 1);
   every_frame_check_->setChecked(c.every_frame);
@@ -338,6 +351,7 @@ SessionConfig MainWindow::readConfig() const {
   c.features = features_combo_->currentData().toString().toStdString();
   c.matcher = c.features == "superpoint" ? matcher_combo_->currentData().toString().toStdString() : "ratio";
   c.depth = depth_combo_->currentData().toString().toStdString();
+  c.depth_align = c.depth == "neural" ? depth_align_spin_->value() : 0.0;
   c.device = device_combo_->currentData().toString() == "cpu" ? Device::Cpu : Device::DirectML;
   const QString backend = backend_combo_->currentData().toString();
   c.slam = backend != "off";
@@ -357,6 +371,7 @@ void MainWindow::updateControls() {
   calibration_edit_->setEnabled(live);
   pacing_check_->setEnabled(!live);
   depth_combo_->setEnabled(!live);  // the webcam has no depth sensor
+  depth_align_spin_->setEnabled(depth_combo_->currentData().toString() == "neural");
   matcher_combo_->setEnabled(features_combo_->currentData().toString() == "superpoint");
   start_button_->setEnabled(!active);
   pause_button_->setEnabled(s == SessionState::Running || s == SessionState::Paused);
@@ -385,7 +400,8 @@ void MainWindow::start() {
   log(QString("Start: %1, features %2 (%3), depth %4, device %5, backend %6, %7")
           .arg(config.live ? QString("webcam %1").arg(config.camera_index) : toQt(config.dataset.filename()))
           .arg(QString::fromStdString(config.features), QString::fromStdString(config.matcher),
-               QString::fromStdString(config.depth), QString::fromLatin1(deviceName(config.device)), backend,
+               QString::fromStdString(config.depth) + (config.depth_align > 0.0 ? QString(" (scale alignment %1)").arg(config.depth_align) : QString()),
+               QString::fromLatin1(deviceName(config.device)), backend,
                QString(config.every_frame ? "every frame" : "real time (drops allowed)")));
   last_state_ = SessionState::Idle;
   updateControls();
@@ -612,6 +628,7 @@ void MainWindow::saveSession(const QString& path) {
                      {"loops", c.loops},
                      {"ba_window", c.ba_window},
                      {"depth_edge", c.depth_edge},
+                     {"depth_align", c.depth_align},
                      {"every_frame", c.every_frame},
                      {"pacing", c.pacing},
                      {"fps", c.fps}};
@@ -668,6 +685,7 @@ void MainWindow::loadSession(const QString& path) {
   c.loops = o["loops"].toBool(true);
   c.ba_window = o["ba_window"].toInt(8);
   c.depth_edge = o["depth_edge"].toDouble(0.0);
+  c.depth_align = std::clamp(o["depth_align"].toDouble(0.0), 0.0, 1.0);  // sessions before Phase 9 have none
   c.every_frame = o["every_frame"].toBool(true);
   c.pacing = o["pacing"].toBool(true);
   c.fps = o["fps"].toDouble(30.0);

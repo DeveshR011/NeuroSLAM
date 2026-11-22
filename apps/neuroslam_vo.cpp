@@ -13,6 +13,8 @@
 //     --models DIR       ONNX model directory                   (default models)
 //     --depth-height N   depth network input height, multiple of 14 (default 392)
 //     --depth-edge R     skip keypoints whose 3x3 depth spans > R of their depth (default 0 = off)
+//     --depth-align A    rescale each keyframe's depth by its scale estimate^A against the
+//                        current keyframe, 0..1 (for --depth neural; default 0 = off)
 //     --frame-to-frame   track against the previous frame instead of keyframes
 //     --slam             run the backend: local bundle adjustment + loop closure
 //     --ba-window N      keyframes in local BA, 0 = off          (default 8)
@@ -25,11 +27,13 @@
 //
 // With --depth neural the network's depth replaces the Kinect depth everywhere
 // (tracking and mapping), i.e. an RGB-only run. The sensor depth is then used
-// only to score the network. If the sequence has groundtruth.txt, ATE and RPE
-// are printed (for --slam: odometry alone and with the backend). Per-stage
-// latency is always printed.
+// only to score the network: its depth error, the spread of the keyframes' depth
+// scale, and the error of the odometry's per-frame scale estimates. If the
+// sequence has groundtruth.txt, ATE and RPE are printed (for --slam: odometry
+// alone and with the backend). Per-stage latency is always printed.
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <exception>
 #include <filesystem>
@@ -76,6 +80,7 @@ struct Options {
   Device device = Device::DirectML;
   int depth_height = 392;
   double depth_edge = 0.0;
+  double depth_align = 0.0;
   bool frame_to_frame = false;
   bool slam = false;
   int ba_window = 8;
@@ -105,6 +110,7 @@ Options parseArgs(int argc, char** argv) {
     else if (arg == "--models") o.models = value();
     else if (arg == "--depth-height") o.depth_height = std::stoi(value());
     else if (arg == "--depth-edge") o.depth_edge = std::stod(value());
+    else if (arg == "--depth-align") o.depth_align = std::stod(value());
     else if (arg == "--frame-to-frame") o.frame_to_frame = true;
     else if (arg == "--slam") o.slam = true;
     else if (arg == "--ba-window") o.ba_window = std::stoi(value());
@@ -117,6 +123,7 @@ Options parseArgs(int argc, char** argv) {
   if (o.features != "orb" && o.features != "superpoint") throw std::invalid_argument("--features: orb | superpoint");
   if (o.depth != "sensor" && o.depth != "neural") throw std::invalid_argument("--depth: sensor | neural");
   if (o.max_features < 1) throw std::invalid_argument("--max-features must be positive");
+  if (o.depth_align < 0.0 || o.depth_align > 1.0) throw std::invalid_argument("--depth-align: 0..1");
   if (o.backend_matcher.empty()) o.backend_matcher = o.matcher;
   for (const auto& m : {o.matcher, o.backend_matcher}) {
     if (m != "ratio" && m != "lightglue") throw std::invalid_argument("--matcher: ratio | lightglue");
@@ -154,6 +161,64 @@ struct DepthScore {
     return j.add("scale", scale / frames);
   }
 };
+
+/// Spread of per-keyframe depth scales against the Kinect (the factor that
+/// would make each keyframe's depth metric). A constant factor is harmless
+/// (Sim(3) absorbs it); its variation within the sequence is the drift.
+app::JsonObject scaleDrift(const char* label, std::vector<double> scales) {
+  app::JsonObject j;
+  if (scales.empty()) return j;
+  const double n = static_cast<double>(scales.size());
+  double mean = 0.0, var = 0.0;
+  for (const double s : scales) mean += s;
+  mean /= n;
+  for (const double s : scales) var += (s - mean) * (s - mean);
+  const double cv = std::sqrt(var / n) / mean;
+  std::sort(scales.begin(), scales.end());
+  const double p10 = scales[scales.size() / 10], p90 = scales[scales.size() * 9 / 10];
+  std::printf("  %-14s mean %.3f   CV %.1f%%   p10 %.3f   p90 %.3f   p90/p10 %.3f\n", label, mean, cv * 100, p10, p90,
+              p90 / p10);
+  j.add("mean", mean).add("cv", cv).add("p10", p10).add("p90", p90);
+  return j;
+}
+
+/// Error of the odometry's depth-scale estimates, log(estimate / ideal), where
+/// the ideal is the frame's network-to-Kinect factor over that of the depth its
+/// keyframe stored. With --depth-align 1, these errors are what accumulates.
+app::JsonObject estimateError(const char* label, const std::vector<double>& log_errors) {
+  app::JsonObject j;
+  if (log_errors.empty()) return j;
+  const double n = static_cast<double>(log_errors.size());
+  double mean = 0.0, var = 0.0;
+  for (const double e : log_errors) mean += e;
+  mean /= n;
+  for (const double e : log_errors) var += (e - mean) * (e - mean);
+  const double sd = std::sqrt(var / n);
+  std::printf("  %-14s n %zu   mean %+.2f%%   std %.2f%%\n", label, log_errors.size(), mean * 100, sd * 100);
+  return j.add("n", n).add("mean", mean).add("std", sd);
+}
+
+/// Autocorrelation of the keyframes' log depth scale at a few lags: near 1
+/// for a slow drift, near 0 for scale noise that does not persist.
+app::JsonObject scaleAutocorrelation(const std::vector<double>& scales) {
+  app::JsonObject j;
+  std::vector<double> logs;
+  for (const double s : scales) logs.push_back(std::log(s));
+  double mean = 0.0, var = 0.0;
+  for (const double l : logs) mean += l;
+  mean /= static_cast<double>(logs.size());
+  for (const double l : logs) var += (l - mean) * (l - mean);
+  std::printf("  autocorrelation of the network's log scale:");
+  for (const int lag : {1, 5, 10, 20}) {
+    if (lag >= static_cast<int>(logs.size()) || var <= 0.0) break;
+    double c = 0.0;
+    for (std::size_t i = 0; i + lag < logs.size(); ++i) c += (logs[i] - mean) * (logs[i + lag] - mean);
+    std::printf("   lag %d %.2f", lag, c / var);
+    j.add("lag" + std::to_string(lag), c / var);
+  }
+  std::printf("\n");
+  return j;
+}
 
 /// Distances from one cloud to another: accuracy of a map against a reference
 /// (map -> reference) and completeness (reference -> map).
@@ -197,9 +262,10 @@ int run(const Options& opt) {
   const auto groundtruth = app::loadGroundtruth(opt.sequence);
   if (opt.map_eval && !groundtruth) throw std::invalid_argument("--map-eval needs groundtruth.txt");
   std::printf("Sequence  %s  (%zu rgb-d frames)\n", opt.sequence.filename().string().c_str(), sequence.frames.size());
-  std::printf("Config    features=%s max-features=%d matcher=%s depth=%s device=%s tracking=%s depth-edge=%.3f backend=%s",
+  std::printf("Config    features=%s max-features=%d matcher=%s depth=%s device=%s tracking=%s depth-edge=%.3f "
+              "depth-align=%.2f backend=%s",
               opt.features.c_str(), opt.max_features, opt.matcher.c_str(), opt.depth.c_str(), deviceName(opt.device),
-              opt.frame_to_frame ? "frame-to-frame" : "keyframe", opt.depth_edge,
+              opt.frame_to_frame ? "frame-to-frame" : "keyframe", opt.depth_edge, opt.depth_align,
               !opt.slam ? "off" : opt.loops ? "ba+loops" : "ba");
   if (opt.slam) std::printf(" backend-matcher=%s", opt.backend_matcher.c_str());
   std::printf("\n");
@@ -236,6 +302,7 @@ int run(const Options& opt) {
 
   OdometryParams odometry_params = opt.frame_to_frame ? OdometryParams::frameToFrame() : OdometryParams{};
   odometry_params.depth_edge_threshold = opt.depth_edge;
+  odometry_params.depth_scale_alignment = opt.depth_align;
   RgbdOdometry odometry(sequence.camera, odometry_params, track_lightglue ? &*lightglue : nullptr);
 
   std::optional<Vocabulary> vocabulary;
@@ -255,6 +322,10 @@ int run(const Options& opt) {
   LatencyStats load_ms, depth_ms, extract_ms, track_ms, backend_ms, map_ms, total_ms;
   TimingStats depth_split, feature_split, match_split;
   DepthScore depth_raw, depth_aligned;
+  std::vector<double> kf_scale_raw, kf_scale_used;  // per keyframe, network depth vs Kinect
+  std::size_t scale_missing = 0;                     // tracked frames without a depth-scale estimate
+  std::vector<double> estimate_error, estimate_error_kf;  // log(estimate / ideal), all frames and new keyframes
+  double reference_scale = 0.0;  // current keyframe's stored depth x this = Kinect scale
   struct Tracked {
     std::uint64_t id;
     double timestamp;
@@ -282,12 +353,15 @@ int run(const Options& opt) {
     timed(load_ms, [&] { frame = loadFrame(sequence, i); });
 
     const cv::Mat sensor_depth = frame.depth;
+    double scale_vs_sensor = 0.0;  // network depth x this = Kinect scale (median ratio)
     if (depth_net) {
       cv::Mat predicted;
       timed(depth_ms, [&] { predicted = depth_net->predict(frame.color); });
       depth_split.add(depth_net->lastTiming());
       depth_raw.add(computeDepthMetrics(predicted, frame.depth, false));  // scored against the Kinect
-      depth_aligned.add(computeDepthMetrics(predicted, frame.depth, true));
+      const DepthMetrics scaled = computeDepthMetrics(predicted, frame.depth, true);
+      depth_aligned.add(scaled);
+      scale_vs_sensor = scaled.scale;
       frame.depth = predicted;  // RGB-only from here on
     }
 
@@ -299,8 +373,21 @@ int run(const Options& opt) {
     timed(track_ms, [&] { result = odometry.track(frame, features); });
     if (track_lightglue && result.status != TrackStatus::Initialized) match_split.add(lightglue->lastTiming());
 
+    if (result.status == TrackStatus::Tracked && result.depth_scale_estimate == 0.0) ++scale_missing;
+    if (depth_net && result.depth_scale_estimate > 0.0 && scale_vs_sensor > 0.0 && reference_scale > 0.0) {
+      const double e = std::log(result.depth_scale_estimate * reference_scale / scale_vs_sensor);
+      estimate_error.push_back(e);
+      if (result.is_keyframe) estimate_error_kf.push_back(e);
+    }
     if (result.is_keyframe) {
+      reference_scale = scale_vs_sensor / result.depth_scale;
       ++keyframes;
+      // The odometry's keyframe carries the depth-scale correction; the backend and the map get the same depth.
+      if (result.depth_scale != 1.0) frame.depth = cv::Mat(frame.depth * result.depth_scale);
+      if (depth_net) {
+        kf_scale_raw.push_back(scale_vs_sensor);
+        kf_scale_used.push_back(scale_vs_sensor / result.depth_scale);
+      }
       if (backend) {
         timed(backend_ms, [&] {
           backend->addKeyframe(
@@ -375,6 +462,18 @@ int run(const Options& opt) {
     std::printf("Neural depth vs Kinect depth (mean over %d frames)\n", depth_raw.frames);
     depth_raw.print("metric (raw)");
     depth_aligned.print("median-scaled");
+    std::printf("Keyframe depth scale vs Kinect (%zu keyframes; %zu tracked frames without an estimate)\n",
+                kf_scale_raw.size(), scale_missing);
+  }
+  app::JsonObject scale_drift;
+  if (depth_net) {
+    scale_drift.add("raw", scaleDrift("network", kf_scale_raw));
+    scale_drift.add("used", scaleDrift(opt.depth_align > 0.0 ? "aligned" : "used (= network)", kf_scale_used));
+    scale_drift.add("missing_estimates", static_cast<double>(scale_missing));
+    if (!kf_scale_raw.empty()) scale_drift.add("raw_autocorrelation", scaleAutocorrelation(kf_scale_raw));
+    std::printf("Depth-scale estimates vs Kinect, log(estimate / ideal)\n");
+    scale_drift.add("estimate_log_error", estimateError("all frames", estimate_error));
+    scale_drift.add("estimate_log_error_keyframes", estimateError("new keyframes", estimate_error_kf));
   }
 
   app::JsonObject metrics;
@@ -382,6 +481,7 @@ int run(const Options& opt) {
   metrics.add("matcher", opt.matcher).add("backend_matcher", opt.slam ? opt.backend_matcher : "none");
   metrics.add("max_features", static_cast<double>(opt.max_features));
   metrics.add("device", deviceName(opt.device)).add("depth_edge", opt.depth_edge);
+  metrics.add("depth_align", opt.depth_align);
   metrics.add("tracking", opt.frame_to_frame ? "frame-to-frame" : "keyframe");
   metrics.add("backend", !opt.slam ? "off" : opt.loops ? "ba+loops" : "ba");
   metrics.add("frames", n).add("lost", static_cast<double>(lost)).add("keyframes", static_cast<double>(keyframes));
@@ -402,7 +502,10 @@ int run(const Options& opt) {
     latency.add("pose_graph", app::latencyJson(backend->timing().pose_graph_ms));
   }
   metrics.add("latency_ms", latency);
-  if (depth_net) metrics.add("depth_raw", depth_raw.json()).add("depth_scaled", depth_aligned.json());
+  if (depth_net) {
+    metrics.add("depth_raw", depth_raw.json()).add("depth_scaled", depth_aligned.json());
+    metrics.add("keyframe_depth_scale", scale_drift);
+  }
 
   if (groundtruth) {
     if (backend) {
@@ -468,7 +571,7 @@ int main(int argc, char** argv) {
     std::cerr << "error: " << e.what() << "\nusage: neuroslam_vo <tum_sequence_dir> [--out FILE] [--map FILE]"
               << " [--features orb|superpoint] [--matcher ratio|lightglue] [--backend-matcher ratio|lightglue]"
               << " [--max-features N] [--depth sensor|neural] [--device cpu|dml] [--models DIR]"
-              << " [--depth-height N] [--depth-edge R] [--frame-to-frame] [--slam] [--ba-window N] [--no-loops]"
+              << " [--depth-height N] [--depth-edge R] [--depth-align A] [--frame-to-frame] [--slam] [--ba-window N] [--no-loops]"
               << " [--vocab FILE] [--metrics FILE] [--map-eval]\n";
     return 2;
   } catch (const std::exception& e) {

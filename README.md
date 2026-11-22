@@ -53,6 +53,10 @@ LightGlue raises the inlier share from 67–78% to 74–88% and halves odometry 
 gain disappears, and each matched pair costs about 40 ms on the GPU (20 ms at 512 keypoints). The ratio test therefore
 stays the default. For SuperPoint odometry without the backend, `--matcher lightglue --max-features 512` is the best option measured.
 
+**Scale alignment for network depth (Phase 9):** chaining each keyframe's depth scale to the map's (`--depth-align 1`)
+cuts RGB-only SLAM error on the slow fr2/xyz by 42%, but raises it on the fast fr1/desk by 68%. The network's scale
+wanders by 7–16% between keyframes and comes back rather than drifting, so the chain's own errors win out. Alignment is off by default.
+
 **Threaded runtime:** ORB + Kinect + backend ran for 5 minutes at 30 FPS with 0 dropped frames and 11 ms p95 end-to-end latency. The camera-free path (network depth) tracks about 18 FPS and drops the rest at capture.
 
 Depth Anything V2-S inference takes 34 ms on the GPU and 920 ms on the CPU (518×392).
@@ -133,7 +137,7 @@ Perception Studio (GUI): pick a sequence or webcam, features, matcher, depth sou
     --no-pacing --autorun --save-session results\run.json --export-map results\map.ply --screenshot results\run.png --quit-when-done
 ```
 
-Multi-sequence experiments (Phases 7 and 8): `python scripts/run_experiments.py --rerun`, then `python scripts/make_report.py`
+Multi-sequence experiments (Phases 7–9): `python scripts/run_experiments.py --rerun`, then `python scripts/make_report.py`
 (writes `docs/EXPERIMENTS.md` and `docs/figures/`). The published metrics are committed in `results/phase7/`,
 so `make_report.py` also works on its own.
 
@@ -145,6 +149,8 @@ so `make_report.py` also works on its own.
   follows: about 39 ms at 1000 keypoints, 20 ms at 512 and 10 ms at 256.
 - `--depth-height N`: depth network input height, a multiple of 14.
 - `--depth-edge R`: skip keypoints whose 3×3 depth window spans more than R × depth. 0.02 fixed SuperPoint odometry on fr1/xyz but did not help on other sequences (Phase 7).
+- `--depth-align A`: with `--depth neural`, multiply each new keyframe's depth by its scale estimate against the current
+  keyframe, raised to A (0..1; default 0 = off). 1 helped on slow fr2/xyz and hurt on fast fr1/desk (Phase 9).
 - `--frame-to-frame`: track against the previous frame instead of keyframes.
 - `--map FILE.ply|.pcd`: export the keyframe point-cloud map.
 - `--slam`: run the backend. Tune it with `--ba-window N` (0 turns BA off), `--no-loops` and `--vocab FILE`.

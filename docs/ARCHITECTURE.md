@@ -75,7 +75,9 @@ TUM sequence dir
                             2. back-project keyframe keypoints with keyframe depth → 3D
                             3. solvePnPRansac(3D_kf, 2D_cur) → T_cur_kf
                             4. T_world_cur = T_world_kf · T_cur_kf⁻¹
-                            5. new keyframe if moved ≥ 10 cm / 10° or < 150 inliers
+                            5. depth scale vs the keyframe: median of predicted / own depth over the inliers
+                            6. new keyframe if moved ≥ 10 cm / 10° or < 150 inliers; with --depth-align A
+                               it stores depth × estimate^A, also given to the backend and map (ADR-018)
                                                              │
                  keyframe? ── mapping::cloudFromRgbd → accumulate
                                                              ▼
@@ -257,11 +259,20 @@ queue block instead of drop, so a GUI run reproduces `neuroslam_vo` exactly.
   - The session follows `--max-features`. With 512 keypoints, LightGlue costs 20 ms, and SuperPoint odometry ATE drops by 25%, the best odometry measured.
   - Used in the backend only, LightGlue accepted 3 wrong loops on fr3/office. The 50-inlier verification threshold was set with the ratio test and has not been retuned for LightGlue.
 
+### ADR-018: Network depth's scale is aligned per keyframe in the tracker, off by default
+- **Context.** Depth Anything V2's metric scale is wrong by 1.2–1.6× (ADR-010), and it varies within a sequence. The backend's SE(3) pose graph and the tracker cannot absorb that variation, and RGB-only ATE is about 5× the RGB-D ATE (Phase 7).
+- **Decision.**
+  - `RgbdOdometry` estimates each tracked frame's depth scale against its keyframe: the median, over the PnP inliers, of the keyframe's predicted depth divided by the frame's own. With `OdometryParams::depth_scale_alignment` A > 0, a new keyframe stores its depth multiplied by estimate^A, and `TrackResult::depth_scale` reports the factor.
+  - The tracker owns the correction, so the backend and the map receive depth that is already rescaled: each app multiplies a keyframe's depth by `depth_scale` before `addKeyframe` and the point cloud. The backend's interface is unchanged.
+  - A is a fraction rather than a switch, so that each keyframe can be pulled only part of the way toward the map's scale.
+- **Why.** The estimate costs one median per frame, and it reuses the PnP inliers that tracking already has. It needs no new model and no change to BA.
+- **Outcome (Phase 9 experiments).** The estimate is unbiased, but its error is 1.5–5.4% per keyframe. The network's scale wanders by 7–16% and returns rather than drifting, so chaining keyframes (A = 1) turns the estimate's error into a random walk. That wins only on slow sequences (fr2/xyz full system −42%) and loses on fast ones (fr1/desk +68%). A = 0.5 gains nothing. A stays 0 by default.
+
 ## 5. Known limitations
 - No relocalization and no keyframe culling. A long tracking failure is unrecoverable, and memory grows with keyframes: about 0.1 MB each for ORB and 1.2 MB each for SuperPoint.
 - Camera intrinsics come from the TUM sequence name (`freiburg1/2/3`) or from an OpenCV calibration file (`--calib`). The bundled webcam file is an uncalibrated guess.
 - Live input is colour only (webcam + network depth). RGB-D cameras need their vendor SDK.
-- Depth Anything V2 metric-indoor overestimates TUM depth by 1.2–1.6×: median per-frame scale 0.63–0.85 across four sequences at 518×392. RGB-only trajectories are too large by a similar factor, and the factor drifts within a sequence. The backend cannot remove a global scale error (ROADMAP Phase 4), and RGB-only ATE is about 5× the RGB-D ATE (Phase 7).
+- Depth Anything V2 metric-indoor overestimates TUM depth by 1.2–1.6×: median per-frame scale 0.63–0.85 across four sequences at 518×392. RGB-only trajectories are too large by a similar factor, and the factor varies by 7–16% between keyframes without drifting. Aligning each keyframe's scale to the previous keyframe's (`--depth-align`, Phase 9) did not help on average. The backend cannot remove a global scale error (ROADMAP Phase 4), and RGB-only ATE is about 5× the RGB-D ATE (Phase 7).
 - SuperPoint + sensor depth odometry shows a trajectory scale of 0.86 (Sim(3)) on fr1/xyz, mostly from keypoints on depth edges. `--depth-edge 0.02` (`OdometryParams::depth_edge_threshold`, off by default) fixes that sequence (6.88 → 3.11 cm). Phase 7 showed that it does not generalize: it is neutral or slightly harmful on the other three sequences and makes no difference with the backend.
 - One depth factor (5000) is used for every TUM sequence. On fr2/xyz every Kinect-depth run has a Sim(3) scale of about 0.96, so that sensor appears to read about 3.5% too far; it is not corrected.
 - The loop-closure vocabularies are trained on fr1/xyz. They worked without wrong loops on three unseen TUM sequences, but no other environment has been tested.

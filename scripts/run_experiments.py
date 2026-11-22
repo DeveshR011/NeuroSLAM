@@ -33,6 +33,8 @@ LG = ["--matcher", "lightglue"]  # Phase 8: LightGlue instead of the ratio test
 CAP512 = ["--max-features", "512"]  # Phase 8: half the keypoints (LightGlue's static size follows)
 EDGE = ["--depth-edge", "0.02"]
 NET = ["--depth", "neural"]
+ALIGN = ["--depth-align", "1"]  # Phase 9: network depth's scale chained from keyframe to keyframe
+ALIGN05 = ["--depth-align", "0.5"]  # ... and pulled halfway back to the network's own scale
 SLAM = ["--slam"]
 BA = ["--slam", "--no-loops"]
 
@@ -69,6 +71,12 @@ CONFIGS = {
     "odo_sp_lg_512": SP + LG + CAP512,
     "slam_sp_512": SP + SLAM + CAP512,
     "slam_sp_lg_512": SP + LG + SLAM + CAP512,
+    # Phase 9 (Experiment 2b): per-keyframe scale alignment of the network depth, against the
+    # RGB-only runs odo_sp_net / slam_sp_net above.
+    "odo_sp_net_a1": SP + NET + ALIGN,
+    "slam_sp_net_a1": SP + NET + SLAM + ALIGN + ["--map-eval"],
+    "odo_sp_net_a05": SP + NET + ALIGN05,
+    "slam_sp_net_a05": SP + NET + SLAM + ALIGN05 + ["--map-eval"],
 }
 
 

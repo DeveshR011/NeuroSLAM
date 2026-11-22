@@ -2,7 +2,8 @@
 
 Phase 7 reruns Experiments 1–3 from the roadmap on four TUM RGB-D sequences and adds the
 ablations. There are 13 configurations × 4 sequences = 52 runs, plus a CPU vs GPU model benchmark.
-Phase 8 adds ten LightGlue and keypoint-cap configurations under the same protocol (Experiments 1c and 1d), for 92 runs in total.
+Phase 8 adds ten LightGlue and keypoint-cap configurations under the same protocol (Experiments 1c and 1d), and
+Phase 9 four network-depth scale-alignment configurations (Experiment 2b), for 108 runs in total.
 Everything below the generated marker is produced by `scripts/make_report.py` from the JSON files
 that `scripts/run_experiments.py` writes. Those files and the benchmark log are committed in
 `results/phase7/`, so the report can be rebuilt without the datasets. The protocol is ADR-016 in
@@ -35,7 +36,8 @@ that `scripts/run_experiments.py` writes. Those files and the benchmark log are 
 4. **Network depth is the dominant error in RGB-only mode.**
    - Swapping Depth Anything V2 for Kinect depth in the same SuperPoint + backend system lowers Sim(3) ATE by 79% (8.62 → 1.33 cm mean).
    - The network reads 1.2–1.6× too far (median per-frame scale 0.63–0.85; AbsRel 0.21–0.61 raw, 0.06–0.09 after per-frame median scaling).
-   - The factor drifts within a sequence, which one Sim(3) cannot absorb. On fr3/office, RGB-only odometry is 58.8 cm and still 21.2 cm after 37 loop closures.
+   - The factor varies within a sequence (a CV of 7–16% across keyframes), which one Sim(3) cannot absorb. On fr3/office, RGB-only odometry is 58.8 cm and still 21.2 cm after 37 loop closures.
+   - Phase 9 found that this variation is not a slow drift, and that chaining each keyframe's scale to the previous one's makes the average worse (finding 9).
    - Loop closure still helps RGB-only on every sequence except fr2/xyz. Its loop edges have small rotation errors (≤ 7° for SuperPoint) but translations in the network's distorted scale.
 5. **Point-cloud filtering: a voxel grid for size, outlier removal for stray points.**
    - With Kinect depth, the 1 cm voxel grid shrinks maps 3–5× at the same completeness. Statistical outlier removal then:
@@ -86,13 +88,31 @@ that `scripts/run_experiments.py` writes. Those files and the benchmark log are 
      - Benchmark timings varied between back-to-back runs on this laptop (Experiment 3). On the CPU, LightGlue took 0.2–1.7 s per pair at 1000 keypoints.
    - **Verdict:** the ratio test stays the default. For SuperPoint odometry without a backend, `--matcher lightglue --max-features 512` is the best option measured: −25% at 39 ms per frame.
 
+9. **Aligning each keyframe's network depth to the map's scale (Phase 9) does not help on average.**
+   - `--depth-align A` estimates, for every tracked frame, the scale of its network depth against its keyframe: the median, over the PnP inliers, of the depth the keyframe predicts divided by the frame's own depth. Each new keyframe's depth is multiplied by that estimate^A. A = 1 chains every keyframe to the first one's scale; A = 0.5 goes halfway (Experiment 2b).
+   - **The estimate is unbiased but not exact.** Against the Kinect, its error at each new keyframe has a mean within ±0.5% and a standard deviation of 1.5% on fr2/xyz, 2.3% on fr1/xyz, 3.0% on fr3/office and 5.4% on fr1/desk.
+   - **The network's scale does not drift; it wanders and comes back.**
+     - Across keyframes, the log of the network's scale has an autocorrelation of 0.58–0.88 between neighbours, but −0.28 to 0.11 twenty keyframes apart.
+     - Its spread stays bounded: a CV of 6.8% on fr1/xyz, 8.4% on fr2/xyz, 14.2% on fr3/office and 16.4% on fr1/desk.
+   - **Chaining turns the estimate's error into a random walk.** With A = 1 the errors multiply from keyframe to keyframe.
+     - On fr2/xyz (slow motion, 92 keyframes) the stored scale stays within a CV of 1.8% instead of 8.4%.
+     - On fr1/desk (fast motion, 191 keyframes) it walks from 0.72 to 0.33 (CV 23.1%), and on fr3/office (295 keyframes) from 0.77 to 1.06.
+   - **Accuracy follows the walk** (Sim(3) ATE, A = 1 against off):
+     - Odometry: +30% (geometric mean over sequences). fr2/xyz improves (3.79 → 3.03 cm); fr1/desk (13.65 → 21.31 cm) and fr3/office (58.75 → 86.63 cm) get worse.
+     - BA + loops: −5% as a geometric mean, but the mean rises from 8.62 to 9.10 cm. fr2/xyz improves by 42% (4.33 → 2.52 cm), and fr1/xyz and fr3/office slightly (1.72 → 1.49 cm, 21.15 → 20.19 cm). fr1/desk gets 68% worse (7.27 → 12.20 cm).
+     - A = 0.5 is worse than off for odometry (+24%) and the same in the full system (+1%).
+     - The RGB-only maps' mean error stays within 0.8 cm of the unaligned maps on every sequence.
+   - **Verdict:** alignment stays off by default. Chaining pays only where the estimate's accumulated error stays below the network's own spread, which held only on fr2/xyz. A fix needs a per-keyframe scale constrained by the map's geometry and loop closures, for example a scale variable per keyframe in BA, not a chain of pairwise estimates.
+   - The estimate errors and autocorrelations come from these runs' logs. `neuroslam_vo` now also writes them to the metrics file (`keyframe_depth_scale`: `estimate_log_error`, `raw_autocorrelation`), but the committed A = 0.5 and A = 1 files predate that.
+   - The aligned runs took 69–114 ms per frame, against 60–90 ms for the Phase 7 runs made on another day. The alignment itself adds one median over the inliers per frame; the difference was not investigated.
+
 **Caveats.**
 - Each cell is a single run. Phase 1 measured run-to-run changes of up to about 0.7 cm on fr1/xyz. The findings above rest on effects that are large or consistent across sequences, not on single sub-centimetre differences.
 - The map reference uses Kinect depth, so it shares the sensor's noise and the fr2 scale bias. For RGB-D maps the score mostly measures pose quality, not absolute geometry.
 - All four sequences are indoor TUM Kinect v1 data; outdoor or other sensors are untested.
 
 <!-- BEGIN GENERATED -->
-_Generated by `scripts/make_report.py` from `results/phase7/` (92 runs). Frames per sequence:
+_Generated by `scripts/make_report.py` from `results/phase7/` (108 runs). Frames per sequence:
 fr1/xyz 792, fr1/desk 573, fr2/xyz 3615, fr3/office 2488._
 
 ### Results table (ATE RMSE in cm, one run per cell)
@@ -125,6 +145,10 @@ processing time without disk loading, averaged over the sequences.
 | SuperPoint 512 keypoints + LightGlue, odometry | SE(3) | 3.20 | 6.10 | 1.62 | 9.53 | 5.11 | 38.9 |
 | SuperPoint 512 keypoints, BA + loops | SE(3) | 1.11 | 1.94 | 1.53 | 2.18 | 1.69 | 38.8 |
 | SuperPoint 512 keypoints + LightGlue, BA + loops | SE(3) | 1.10 | 1.83 | 1.48 | 2.01 | 1.61 | 69.6 |
+| SuperPoint + network depth, scale aligned (0.5), odometry | Sim(3) | 5.94 | 15.46 | 4.49 | 63.13 | 22.26 | 80.6 |
+| SuperPoint + network depth, scale chained (1), odometry | Sim(3) | 5.67 | 21.31 | 3.03 | 86.63 | 29.16 | 68.7 |
+| SuperPoint + network depth, scale aligned (0.5), BA + loops | Sim(3) | 1.56 | 7.53 | 4.66 | 21.94 | 8.92 | 114.5 |
+| SuperPoint + network depth, scale chained (1), BA + loops | Sim(3) | 1.49 | 12.20 | 2.52 | 20.19 | 9.10 | 113.8 |
 
 ![ATE by configuration and sequence](figures/ablation_ate.png)
 
@@ -216,6 +240,42 @@ one median scale factor per frame. The ATE columns are RGB-only odometry.
 | fr1/desk | 0.606 | 0.090 | 0.083 | 0.922 | 0.631 | 65.1 / 11.02 cm (0.574) | 65.8 / 13.65 cm (0.572) |
 | fr2/xyz | 0.213 | 0.689 | 0.078 | 0.914 | 0.847 | 12.4 / 4.80 cm (0.761) | 10.6 / 3.79 cm (0.786) |
 | fr3/office | 0.308 | 0.455 | 0.094 | 0.891 | 0.788 | 92.2 / 59.55 cm (0.738) | 88.6 / 58.75 cm (0.749) |
+
+### Experiment 2b (Phase 9): aligning the network depth's scale per keyframe
+`--depth-align A` multiplies each new keyframe's depth by e^A, where e is the median, over its PnP inliers, of
+the depth the current keyframe predicts divided by the frame's own depth. A = 1 chains every keyframe to the
+first one's scale; A = 0.5 pulls each keyframe halfway back to the network's own scale. "off" is the
+Experiment 2 / Phase 7 run.
+
+| System (SuperPoint) | Alignment A | fr1/xyz | fr1/desk | fr2/xyz | fr3/office | Mean | Change vs off | ms / frame | Keyframes (all sequences) |
+|---|---|---|---|---|---|---|---|---|---|
+| Odometry, network depth (Sim(3)) | off | 3.64 | 13.65 | 3.79 | 58.75 | 19.96 | – | 60.0 | 635 |
+|  | 0.5 | 5.94 | 15.46 | 4.49 | 63.13 | 22.26 | +24% | 80.6 | 640 |
+|  | 1 (chain) | 5.67 | 21.31 | 3.03 | 86.63 | 29.16 | +30% | 68.7 | 666 |
+| BA + loops, network depth (Sim(3)) | off | 1.72 | 7.27 | 4.33 | 21.15 | 8.62 | – | 90.4 | 635 |
+|  | 0.5 | 1.56 | 7.53 | 4.66 | 21.94 | 8.92 | +1% | 114.5 | 640 |
+|  | 1 (chain) | 1.49 | 12.20 | 2.52 | 20.19 | 9.10 | -5% | 113.8 | 666 |
+
+Spread of the keyframes' depth scale against the Kinect within each sequence (odometry runs): the
+coefficient of variation and the 90th / 10th percentile ratio of the per-keyframe median scale factor.
+"Network" is the raw network depth at the keyframes of the A = 1 run.
+
+| Sequence | Keyframes | CV: network | CV: 0.5 | CV: 1 (chain) | p90 / p10: network | p90 / p10: 0.5 | p90 / p10: 1 (chain) | Tracked frames without an estimate |
+|---|---|---|---|---|---|---|---|---|
+| fr1/xyz | 88 | 6.8% | 6.2% | 4.9% | 1.21 | 1.17 | 1.13 | 0 |
+| fr1/desk | 191 | 16.4% | 13.2% | 23.1% | 1.39 | 1.41 | 1.74 | 0 |
+| fr2/xyz | 92 | 8.4% | 7.2% | 1.8% | 1.24 | 1.20 | 1.05 | 0 |
+| fr3/office | 295 | 14.2% | 13.8% | 15.6% | 1.44 | 1.45 | 1.51 | 0 |
+
+RGB-only maps (BA + loops, voxel grid + outlier removal, Sim(3)-aligned) against the reference of the
+map-filtering ablation below:
+
+| Sequence | Mean error: off | 0.5 | 1 (chain) | Completeness (5 cm): off | 0.5 | 1 (chain) |
+|---|---|---|---|---|---|---|
+| fr1/xyz | 4.81 cm | 4.60 cm | 5.53 cm | 70.4% | 69.1% | 81.2% |
+| fr1/desk | 9.79 cm | 10.42 cm | 8.99 cm | 40.5% | 38.7% | 38.3% |
+| fr2/xyz | 12.20 cm | 12.22 cm | 12.36 cm | 59.1% | 54.7% | 49.4% |
+| fr3/office | 10.45 cm | 10.90 cm | 10.90 cm | 70.5% | 63.6% | 70.2% |
 
 ### Experiment 3: CPU vs DirectML inference
 `neuroslam_bench` (50 iterations on the first fr1/desk frame; the inputs are fixed-size, so the numbers
@@ -332,4 +392,6 @@ error does not depend on scale.
 | **Full RGB-only**: SuperPoint + network depth, BA + loops | 36 (5 > 10 cm; max 23.9 cm, 2.5°) | 24 (18 > 10 cm; max 44.0 cm, 6.4°) | 76 (21 > 10 cm; max 47.4 cm, 3.0°) | 37 (10 > 10 cm; max 44.6 cm, 7.2°) |
 | ORB + network depth, BA + loops | 47 (14 > 10 cm; max 23.3 cm, 3.8°) | 14 (9 > 10 cm; max 38.5 cm, 11.4°) | 72 (18 > 10 cm; max 25.5 cm, 2.7°) | 40 (13 > 10 cm; max 28.5 cm, 4.7°) |
 | SuperPoint + LightGlue + network depth, BA + loops | 38 (9 > 10 cm; max 23.7 cm, 5.2°) | 45 (39 > 10 cm; max 64.8 cm, 9.7°) | 79 (24 > 10 cm; max 25.2 cm, 3.7°) | 42 (13 > 10 cm; max 56.7 cm, 9.3°) |
+| SuperPoint + network depth, scale aligned (0.5), BA + loops | 37 (9 > 10 cm; max 21.6 cm, 4.1°) | 24 (20 > 10 cm; max 43.4 cm, 6.4°) | 76 (21 > 10 cm; max 48.6 cm, 3.0°) | 34 (6 > 10 cm; max 17.5 cm, 1.5°) |
+| SuperPoint + network depth, scale chained (1), BA + loops | 34 (5 > 10 cm; max 15.0 cm, 3.3°) | 29 (24 > 10 cm; max 52.9 cm, 7.1°) | 81 (30 > 10 cm; max 30.6 cm, 3.7°) | 34 (17 > 10 cm; max 57.2 cm, 8.8°) |
 <!-- END GENERATED -->

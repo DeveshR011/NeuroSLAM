@@ -191,6 +191,66 @@ TEST(RgbdOdometry, DepthEdgeThresholdSkipsKeypointsOnOcclusionBoundaries) {
   EXPECT_EQ(correspondences(0.05), 45);
 }
 
+// Tracks kPath with each frame's depth multiplied by `depth_factor[k]`, like a
+// depth network whose scale changes during the sequence.
+std::vector<TrackResult> trackWithDepthFactors(const OdometryParams& params, const std::vector<double>& depth_factor) {
+  const SyntheticScene scene;
+  RgbdOdometry odometry(kFr1, params);
+  std::vector<TrackResult> results;
+  for (std::size_t k = 0; k < kPath.size(); ++k) {
+    auto [frame, features] = scene.render(kPath[k], k);
+    frame.depth *= depth_factor[k];
+    results.push_back(odometry.track(frame, features));
+  }
+  return results;
+}
+
+TEST(RgbdOdometry, EstimatesEachFramesDepthScaleAgainstTheKeyframe) {
+  // Frame 1 reads 25% too far: the keyframe's points say it should be scaled by 0.8.
+  const auto results = trackWithDepthFactors({}, {1.0, 1.25, 1.0, 1.0});
+  EXPECT_EQ(results[0].depth_scale_estimate, 0.0);  // the first frame defines the scale
+  EXPECT_NEAR(results[1].depth_scale_estimate, 0.8, 1e-3);
+  EXPECT_NEAR(results[2].depth_scale_estimate, 1.0, 1e-3);
+  for (const TrackResult& r : results) EXPECT_EQ(r.depth_scale, 1.0);  // estimated, not applied
+  expectPoseNear(results[1].T_world_cam, kPath[1], 1e-3);              // tracking uses keyframe depth only
+
+  OdometryParams strict;
+  strict.depth_scale_min_samples = 100000;
+  EXPECT_EQ(trackWithDepthFactors(strict, {1.0, 1.25, 1.0, 1.0})[1].depth_scale_estimate, 0.0);
+}
+
+TEST(RgbdOdometry, DepthScaleAlignmentKeepsANewKeyframeAtTheMapScale) {
+  // From frame 2 (a keyframe) on, depth reads 30% too far. Unaligned, frame 3 is
+  // tracked against points 30% too far away, so its motion from frame 2 comes out
+  // 30% too long; aligned, frame 2's depth is rescaled by 1/1.3 first.
+  const std::vector<double> factors{1.0, 1.0, 1.3, 1.3};
+  const auto raw = trackWithDepthFactors({}, factors);
+  ASSERT_TRUE(raw[2].is_keyframe);
+  const double raw_error = (raw[3].T_world_cam.translation() - kPath[3].translation()).norm();
+  EXPECT_GT(raw_error, 0.005);
+
+  OdometryParams params;
+  params.depth_scale_alignment = 1.0;
+  const auto aligned = trackWithDepthFactors(params, factors);
+  ASSERT_TRUE(aligned[2].is_keyframe);
+  EXPECT_NEAR(aligned[2].depth_scale, 1.0 / 1.3, 1e-3);
+  EXPECT_NEAR(aligned[3].depth_scale_estimate, 1.0 / 1.3, 1e-3);  // frame 3 has the same raw scale
+  for (std::size_t k = 0; k < kPath.size(); ++k) expectPoseNear(aligned[k].T_world_cam, kPath[k], 1e-3);
+}
+
+TEST(RgbdOdometry, PartialDepthScaleAlignmentAppliesAFractionalPowerOfTheEstimate) {
+  // Alignment A < 1 rescales a new keyframe by estimate^A: part of the way to the
+  // map's scale. The estimate itself is unaffected.
+  OdometryParams params;
+  params.depth_scale_alignment = 0.5;
+  const auto half = trackWithDepthFactors(params, {1.0, 1.0, 1.3, 1.3});
+  ASSERT_TRUE(half[2].is_keyframe);
+  EXPECT_NEAR(half[2].depth_scale_estimate, 1.0 / 1.3, 1e-3);
+  EXPECT_NEAR(half[2].depth_scale, std::sqrt(1.0 / 1.3), 1e-3);
+  // Frame 3 sees keyframe 2's depth at 1.3 / sqrt(1.3) of its own.
+  EXPECT_NEAR(half[3].depth_scale_estimate, 1.0 / std::sqrt(1.3), 1e-3);
+}
+
 TEST(RgbdOdometry, ReportsLostWithLastPoseWhenNothingMatches) {
   const SyntheticScene scene;
   RgbdOdometry odometry(kFr1);
