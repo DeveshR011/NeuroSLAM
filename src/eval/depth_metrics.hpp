@@ -21,4 +21,22 @@ struct DepthMetrics {
 DepthMetrics computeDepthMetrics(const cv::Mat& predicted, const cv::Mat& reference, bool align_median,
                                  double min_depth_m = 0.1, double max_depth_m = 10.0);
 
+/// Least-squares scale and shift of an inverse-depth prediction against the
+/// reference's inverse depth, the evaluation protocol for affine-invariant
+/// models such as MiDaS.
+struct InverseDepthFit {
+  double scale = 1.0;
+  double shift = 0.0;
+  std::size_t pixels = 0;
+};
+
+/// Fits scale * inverse + shift to 1 / reference over the pixels whose
+/// reference lies in [min, max], and returns the aligned depth in metres,
+/// clamped to [min, max] (0 where the aligned inverse depth is not positive).
+cv::Mat alignInverseDepth(const cv::Mat& inverse, const cv::Mat& reference, InverseDepthFit* fit = nullptr,
+                          double min_depth_m = 0.1, double max_depth_m = 10.0);
+
+/// 1 / depth where depth > 0, else 0 (to align a metric model the same way).
+cv::Mat inverseDepth(const cv::Mat& depth);
+
 }  // namespace neuroslam

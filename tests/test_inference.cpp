@@ -108,6 +108,59 @@ TEST(NeuralDepth, DirectMLMatchesCpu) {
   EXPECT_LT(cv::norm(a, b, cv::NORM_L1) / static_cast<double>(a.total()), 0.01);  // < 1 cm mean difference
 }
 
+TEST(NeuralDepth, RegistryNamesEveryModel) {
+  EXPECT_EQ(depthModel("da2-s").file, kDepthModel.filename().string());
+  EXPECT_EQ(depthModel("midas-s").output, DepthOutput::RelativeInverseDepth);
+  EXPECT_EQ(depthModel("midas-s").fixed_input, cv::Size(256, 256));
+  EXPECT_EQ(depthModel("da2-b").output, DepthOutput::MetricDepth);
+  EXPECT_THROW(depthModel("zoedepth"), std::invalid_argument);
+}
+
+TEST(NeuralDepth, EveryDownloadedModelPredictsUsableDepth) {
+  // Metric models must be roughly metric; MiDaS (relative inverse depth) must
+  // be accurate after the scale-and-shift alignment used to evaluate it.
+  SKIP_IF_MISSING(kSequence);
+  const RgbdFrame frame = firstTumFrame();
+  for (const DepthModelSpec& spec : depthModels()) {
+    if (!std::filesystem::exists(kModels / spec.file)) continue;
+    if (spec.name.ends_with("-fp16")) continue;  // a GPU model: ReducedPrecisionModelsStayCloseToFp32
+    NeuralDepth net(kModels, spec, Device::Cpu, frame.color.size());
+    const cv::Mat out = net.predict(frame.color);
+    ASSERT_EQ(out.size(), frame.color.size()) << spec.name;
+    EXPECT_EQ(net.output(), spec.output) << spec.name;
+    const cv::Mat inverse = spec.output == DepthOutput::MetricDepth ? inverseDepth(out) : out;
+    const DepthMetrics aligned = computeDepthMetrics(alignInverseDepth(inverse, frame.depth), frame.depth, false);
+    std::cout << spec.name << ": aligned AbsRel " << aligned.abs_rel << "  d1 " << aligned.delta1 << '\n';
+    EXPECT_LT(aligned.abs_rel, 0.25) << spec.name;
+    if (spec.output == DepthOutput::MetricDepth) {
+      EXPECT_LT(computeDepthMetrics(out, frame.depth, false).abs_rel, 0.7) << spec.name;
+    }
+  }
+}
+
+TEST(NeuralDepth, ReducedPrecisionModelsStayCloseToFp32) {
+  // convert_models.py output: FP16 on the GPU and INT8 (dynamic) on the CPU,
+  // each against FP32 on the same device.
+  SKIP_IF_MISSING(kDepthModel);
+  SKIP_IF_MISSING(kSequence);
+  const RgbdFrame frame = firstTumFrame();
+  for (const auto& [name, device] : {std::pair{"da2-s-fp16", Device::DirectML}, std::pair{"da2-s-int8", Device::Cpu}}) {
+    const DepthModelSpec& spec = depthModel(name);
+    if (!std::filesystem::exists(kModels / spec.file)) continue;
+    std::optional<NeuralDepth> fp32, reduced;
+    try {
+      fp32.emplace(kModels, depthModel("da2-s"), device, frame.color.size());
+      reduced.emplace(kModels, spec, device, frame.color.size());
+    } catch (const Ort::Exception& e) {
+      std::cout << name << " skipped: " << e.what() << '\n';
+      continue;  // DirectML unavailable
+    }
+    const DepthMetrics m = computeDepthMetrics(reduced->predict(frame.color), fp32->predict(frame.color), false);
+    std::cout << name << " vs FP32 on " << deviceName(device) << ": AbsRel " << m.abs_rel << '\n';
+    EXPECT_LT(m.abs_rel, 0.10) << name;
+  }
+}
+
 TEST(SuperPoint, ExtractsBoundedUnitNormDescriptors) {
   SKIP_IF_MISSING(kSuperPoint);
   SKIP_IF_MISSING(kSequence);

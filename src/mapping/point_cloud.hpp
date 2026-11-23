@@ -37,6 +37,10 @@ PointCloud voxelDownsample(const PointCloud& cloud, double voxel_size_m);
 /// mean + std_mul * stddev taken over the whole cloud.
 PointCloud removeStatisticalOutliers(const PointCloud& cloud, int k = 16, double std_mul = 2.0);
 
+/// PCL-style radius outlier removal: drops points with fewer than
+/// `min_neighbors` other points within `radius_m`.
+PointCloud removeRadiusOutliers(const PointCloud& cloud, double radius_m = 0.05, int min_neighbors = 8);
+
 /// For each point of `query`, the distance (m) to its nearest point in
 /// `reference` (kd-tree). Empty `reference` throws std::invalid_argument.
 std::vector<float> nearestDistances(const PointCloud& query, const PointCloud& reference);

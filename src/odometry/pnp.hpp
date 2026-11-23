@@ -25,7 +25,8 @@ struct PnpResult {
 
 /// Robust 3D-2D pose: `points_ref` are 3D points in the reference camera frame,
 /// `pixels_cur` their raw (distorted) observations in the current image.
-/// Returns nullopt if RANSAC fails or fewer than `min_inliers` agree.
+/// Returns nullopt if RANSAC fails or fewer than `min_inliers` agree, before
+/// or after OpenCV's final refinement (inliers behind the camera disagree).
 std::optional<PnpResult> estimatePosePnp(const std::vector<Eigen::Vector3d>& points_ref,
                                          const std::vector<cv::Point2f>& pixels_cur,
                                          const CameraIntrinsics& cam, const PnpParams& params = {});

@@ -4,8 +4,10 @@ Runs neuroslam_vo (sequential, the reference for accuracy) once per
 sequence x configuration and keeps its log, trajectory and metrics JSON under
 results/phase7/<sequence>/<config>.*. Existing metrics files are skipped, so
 an interrupted run can be resumed; the repository ships the published metrics,
-so pass --rerun to measure again. Finally runs neuroslam_bench (Experiment 3,
-CPU vs DirectML inference; LightGlue in bench_lightglue.log).
+so pass --rerun to measure again. Then runs neuroslam_bench: Experiment 3
+(CPU vs DirectML inference; LightGlue in bench_lightglue.log), Experiment 3b
+(FP32 / FP16 / INT8 latency and memory, bench_precision.log) and, per
+sequence, Experiment 2c (depth-model accuracy, <sequence>/depth_eval*.json).
 
     python scripts/run_experiments.py [--rerun] [--only fr1_xyz,fr2_xyz] [--configs odo_orb,...]
 
@@ -37,6 +39,11 @@ ALIGN = ["--depth-align", "1"]  # Phase 9: network depth's scale chained from ke
 ALIGN05 = ["--depth-align", "0.5"]  # ... and pulled halfway back to the network's own scale
 SLAM = ["--slam"]
 BA = ["--slam", "--no-loops"]
+ICP = ["--icp", "refine"]  # Phase 10: the PnP pose refined by point-to-plane ICP on the depth
+ICP_ONLY = ["--icp", "only"]  # ... or ICP alone, from a constant-velocity guess
+POINT = ["--icp-method", "point"]  # point-to-point instead of point-to-plane
+NET_B = NET + ["--depth-model", "da2-b"]  # Phase 10: Depth Anything V2 ViT-B instead of ViT-S
+NET_FP16 = NET + ["--depth-model", "da2-s-fp16"]  # ... ViT-S converted to FP16
 
 # name -> neuroslam_vo options. Kinect-depth runs first (faster), then network depth.
 CONFIGS = {
@@ -77,7 +84,30 @@ CONFIGS = {
     "slam_sp_net_a1": SP + NET + SLAM + ALIGN + ["--map-eval"],
     "odo_sp_net_a05": SP + NET + ALIGN05,
     "slam_sp_net_a05": SP + NET + SLAM + ALIGN05 + ["--map-eval"],
+    # Phase 10 (Experiment 4): ICP on the Kinect depth, against odo_orb / odo_sp / slam_sp_edge.
+    "odo_orb_icp": ORB + ICP,
+    "odo_orb_icp_point": ORB + ICP + POINT,
+    "odo_sp_icp": SP + ICP,
+    "odo_icp": ICP_ONLY,  # no feature matching at all
+    "odo_icp_point": ICP_ONLY + POINT,
+    "slam_sp_edge_icp": SP + EDGE + SLAM + ICP + ["--map-eval"],  # full RGB-D system + ICP
+    # Phase 10 (Experiment 2c): other depth networks for RGB-only tracking, against odo_sp_net / slam_sp_net.
+    "odo_sp_net_b": SP + NET_B,
+    "slam_sp_net_b": SP + NET_B + SLAM + ["--map-eval"],
+    "odo_sp_net_fp16": SP + NET_FP16,
 }
+
+# Experiment 2c: depth models scored per sequence against the Kinect (neuroslam_bench --depth-eval).
+# INT8 runs on the CPU only (DirectML has no kernels for its integer ops), so it is scored there
+# against the FP32 model on the same device.
+DEPTH_EVALS = {
+    "depth_eval.json": ["--depth-models", "da2-s,da2-s-fp16,da2-b,midas-s", "--device", "dml"],
+    "depth_eval_cpu.json": ["--depth-models", "da2-s,da2-s-int8", "--device", "cpu"],
+}
+
+# Experiment 3b: one bench process per model and device, so a row's memory growth is that model's alone.
+PRECISION_MODELS = ["superpoint", "superpoint-fp16", "superpoint-int8", "depth-v2-s", "depth-v2-s-fp16",
+                    "depth-v2-s-int8", "depth-v2-b", "midas-s"]
 
 
 def run(cmd, log_path):
@@ -120,6 +150,34 @@ def main():
             failures += code != 0
             print(f"{key:11s} {config:14s} {seconds:7.1f} s  {status}", flush=True)
 
+    bench = args.bin / "neuroslam_bench.exe"
+    if not args.no_bench:
+        for key in sequences:
+            for name, options in DEPTH_EVALS.items():
+                out = args.out / key / name
+                if out.exists() and not args.rerun:
+                    continue
+                code, seconds = run([bench, args.data / SEQUENCES[key], "--depth-eval", out, *options],
+                                    out.with_suffix(".log"))
+                failures += code != 0
+                print(f"{key:11s} {name:20s} {seconds:7.1f} s  {'ok' if code == 0 else 'FAILED'}", flush=True)
+
+        precision_log = args.out / "bench_precision.log"
+        if not precision_log.exists() or args.rerun:
+            parts = []
+            for model in PRECISION_MODELS:
+                for device in ["cpu", "dml"]:
+                    part = args.out / f"bench_precision_{model}_{device}.part"
+                    code, _ = run([bench, args.data / SEQUENCES["fr1_desk"], "--only", model, "--devices", device],
+                                  part)
+                    failures += code != 0
+                    parts.append(part)
+            with open(precision_log, "w", encoding="utf-8") as log:
+                for part in parts:
+                    log.write(part.read_text(encoding="utf-8"))
+                    part.unlink()
+            print(f"bench_precision.log ({len(parts)} processes) done", flush=True)
+
     # Phase 7 inference benchmark, and LightGlue's (Phase 8) in its own log.
     benches = [("bench.log", ["--only", "superpoint,depth-v2-s"]),
                ("bench_lightglue.log", ["--only", "lightglue,lightglue-dyn"])]
@@ -127,7 +185,7 @@ def main():
         bench_log = args.out / name
         if args.no_bench or (bench_log.exists() and not args.rerun):
             continue
-        code, seconds = run([args.bin / "neuroslam_bench.exe", args.data / SEQUENCES["fr1_desk"], *only], bench_log)
+        code, seconds = run([bench, args.data / SEQUENCES["fr1_desk"], *only], bench_log)
         failures += code != 0
         print(f"{name} {seconds:.1f} s {'ok' if code == 0 else 'FAILED'}", flush=True)
     return 1 if failures else 0

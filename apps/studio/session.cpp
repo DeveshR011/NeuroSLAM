@@ -273,7 +273,7 @@ void Session::work(SessionConfig cfg) {
       options.index = cfg.camera_index;
       options.size = calibration.image_size;
       options.fps = cfg.fps;
-      options.duration_s = 1e9;  // until stopped
+      options.duration_s = cfg.duration_s > 0.0 ? cfg.duration_s : 1e9;  // 0: until stopped
       run->camera_source.emplace(options);
     } else {
       TumSequence sequence = openTumSequence(cfg.dataset);
@@ -298,7 +298,11 @@ void Session::work(SessionConfig cfg) {
       throw std::runtime_error("unknown features " + cfg.features);
     }
     if (cfg.depth == "neural") {
-      run->depth_net.emplace(cfg.models / "depth_anything_v2_vits_indoor_dynamic.onnx", cfg.device, run->image_size);
+      const DepthModelSpec& spec = depthModel(cfg.depth_model);
+      if (spec.output != DepthOutput::MetricDepth) {
+        throw std::runtime_error(cfg.depth_model + " predicts relative depth: choose a metric model");
+      }
+      run->depth_net.emplace(cfg.models, spec, cfg.device, run->image_size);
     }
     if (cfg.matcher == "lightglue") {
       if (!run->superpoint) throw std::runtime_error("LightGlue matches SuperPoint features: choose SuperPoint");

@@ -15,10 +15,13 @@
 //     --depth NAME       sensor | neural; camera input needs neural (default sensor)
 //     --device NAME      cpu | dml                                (default dml)
 //     --models DIR       ONNX models and vocabularies             (default models)
+//     --depth-model NAME da2-s | da2-b | da2-s-fp16 | da2-s-int8 (default da2-s)
 //     --depth-height N   depth network input height              (default 392)
 //     --depth-edge R     skip keypoints on depth edges           (default 0 = off)
 //     --depth-align A    rescale each keyframe's depth by its scale estimate^A against the
 //                        current keyframe, 0..1 (for --depth neural; default 0 = off)
+//     --icp MODE         off | refine | only: ICP on the depth images (see neuroslam_vo) (default off)
+//     --icp-method NAME  point | plane                           (default plane)
 //     --slam             backend thread: local BA + loop closure
 //     --ba-window N      (default 8)   --no-loops   --vocab FILE
 //     --capture-queue N  capture queue capacity (drop-oldest)    (default 2)
@@ -78,9 +81,12 @@ struct Options {
   std::string depth = "sensor";
   Device device = Device::DirectML;
   fs::path models = "models";
+  std::string depth_model = "da2-s";
   int depth_height = 392;
   double depth_edge = 0.0;
   double depth_align = 0.0;
+  std::string icp = "off";
+  std::string icp_method = "plane";
   bool slam = false;
   int ba_window = 8;
   bool loops = true;
@@ -111,9 +117,12 @@ Options parseArgs(int argc, char** argv) {
     else if (arg == "--depth") o.depth = value();
     else if (arg == "--device") o.device = parseDevice(value());
     else if (arg == "--models") o.models = value();
+    else if (arg == "--depth-model") o.depth_model = value();
     else if (arg == "--depth-height") o.depth_height = std::stoi(value());
     else if (arg == "--depth-edge") o.depth_edge = std::stod(value());
     else if (arg == "--depth-align") o.depth_align = std::stod(value());
+    else if (arg == "--icp") o.icp = value();
+    else if (arg == "--icp-method") o.icp_method = value();
     else if (arg == "--slam") o.slam = true;
     else if (arg == "--ba-window") o.ba_window = std::stoi(value());
     else if (arg == "--no-loops") o.loops = false;
@@ -130,6 +139,18 @@ Options parseArgs(int argc, char** argv) {
   if (o.depth != "sensor" && o.depth != "neural") throw std::invalid_argument("--depth: sensor | neural");
   if (o.max_features < 1) throw std::invalid_argument("--max-features must be positive");
   if (o.depth_align < 0.0 || o.depth_align > 1.0) throw std::invalid_argument("--depth-align: 0..1");
+  if (depthModel(o.depth_model).output != DepthOutput::MetricDepth) {
+    throw std::invalid_argument("--depth-model " + o.depth_model +
+                                " predicts relative depth; tracking needs a metric model (da2-s, da2-b)");
+  }
+  if (o.icp != "off" && o.icp != "refine" && o.icp != "only") throw std::invalid_argument("--icp: off | refine | only");
+  if (o.icp_method != "point" && o.icp_method != "plane") throw std::invalid_argument("--icp-method: point | plane");
+  if (o.icp == "only" && o.matcher != "ratio") {
+    throw std::invalid_argument("--icp only tracks without feature matching: drop --matcher");
+  }
+  if (o.icp == "only" && o.depth_align > 0.0) {
+    throw std::invalid_argument("--depth-align needs PnP inliers, which --icp only does not have");
+  }
   if (o.backend_matcher.empty()) o.backend_matcher = o.matcher;
   for (const auto& m : {o.matcher, o.backend_matcher}) {
     if (m != "ratio" && m != "lightglue") throw std::invalid_argument("--matcher: ratio | lightglue");
@@ -180,10 +201,11 @@ int run(const Options& opt) {
     replay.emplace(std::move(sequence), ro);
     capture = [&] { return replay->next(); };
   }
-  std::printf("Config    features=%s max-features=%d matcher=%s depth=%s device=%s depth-align=%.2f backend=%s "
-              "capture-queue=%zu\n",
+  std::printf("Config    features=%s max-features=%d matcher=%s depth=%s device=%s depth-align=%.2f icp=%s/%s "
+              "backend=%s capture-queue=%zu\n",
               opt.features.c_str(), opt.max_features, opt.matcher.c_str(), opt.depth.c_str(), deviceName(opt.device),
-              opt.depth_align, !opt.slam ? "off" : opt.loops ? "ba+loops" : "ba", opt.capture_queue);
+              opt.depth_align, opt.icp.c_str(), opt.icp_method.c_str(), !opt.slam ? "off" : opt.loops ? "ba+loops" : "ba",
+              opt.capture_queue);
 
   // Perception (one thread): optional depth network, then features.
   std::optional<OrbExtractor> orb;
@@ -192,8 +214,7 @@ int run(const Options& opt) {
   if (opt.features == "orb") orb.emplace(opt.max_features);
   else superpoint.emplace(opt.models / "superpoint.onnx", opt.device, image_size, opt.max_features);
   if (opt.depth == "neural") {
-    depth_net.emplace(opt.models / "depth_anything_v2_vits_indoor_dynamic.onnx", opt.device, image_size,
-                      opt.depth_height);
+    depth_net.emplace(opt.models, depthModel(opt.depth_model), opt.device, image_size, opt.depth_height);
   }
 
   // Tracking and the backend run on different threads, so each gets its own
@@ -207,6 +228,9 @@ int run(const Options& opt) {
   OdometryParams odometry_params;
   odometry_params.depth_edge_threshold = opt.depth_edge;
   odometry_params.depth_scale_alignment = opt.depth_align;
+  odometry_params.icp_mode = opt.icp == "refine" ? IcpMode::Refine : opt.icp == "only" ? IcpMode::Only : IcpMode::Off;
+  odometry_params.icp.method = opt.icp_method == "point" ? IcpMethod::PointToPoint : IcpMethod::PointToPlane;
+  if (opt.icp == "only") odometry_params.icp.max_correspondence_m = 0.10;  // as neuroslam_vo
   RgbdOdometry odometry(camera, odometry_params, track_lightglue ? &*track_lightglue : nullptr);
 
   std::optional<Vocabulary> vocabulary;
@@ -327,7 +351,8 @@ int main(int argc, char** argv) {
               << "\nusage: neuroslam_run --source tum:DIR|camera:N [--calib FILE] [--fps F] [--duration S]"
               << " [--pingpong] [--no-pacing] [--features orb|superpoint] [--matcher ratio|lightglue]"
               << " [--backend-matcher ratio|lightglue] [--max-features N] [--depth sensor|neural] [--device cpu|dml]"
-              << " [--models DIR] [--depth-height N] [--depth-edge R] [--depth-align A] [--slam] [--ba-window N] [--no-loops]"
+              << " [--models DIR] [--depth-model NAME] [--depth-height N] [--depth-edge R] [--depth-align A] [--slam] [--ba-window N] [--no-loops]"
+              << " [--icp off|refine|only] [--icp-method point|plane]"
               << " [--vocab FILE] [--capture-queue N] [--out FILE] [--map FILE]\n";
     return 2;
   } catch (const std::exception& e) {

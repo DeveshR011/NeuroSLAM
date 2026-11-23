@@ -11,11 +11,15 @@
 //     --depth NAME       sensor | neural                        (default sensor)
 //     --device NAME      cpu | dml, for the neural models       (default dml)
 //     --models DIR       ONNX model directory                   (default models)
+//     --depth-model NAME da2-s | da2-b | da2-s-fp16 | da2-s-int8, metric models (default da2-s)
 //     --depth-height N   depth network input height, multiple of 14 (default 392)
 //     --depth-edge R     skip keypoints whose 3x3 depth spans > R of their depth (default 0 = off)
 //     --depth-align A    rescale each keyframe's depth by its scale estimate^A against the
 //                        current keyframe, 0..1 (for --depth neural; default 0 = off)
 //     --frame-to-frame   track against the previous frame instead of keyframes
+//     --icp MODE         off | refine (PnP pose refined by ICP on the depth) | only
+//                        (ICP from a constant-velocity guess, no feature matching) (default off)
+//     --icp-method NAME  point | plane (point-to-point / point-to-plane)  (default plane)
 //     --slam             run the backend: local bundle adjustment + loop closure
 //     --ba-window N      keyframes in local BA, 0 = off          (default 8)
 //     --no-loops         backend without loop closure
@@ -23,7 +27,7 @@
 //     --metrics FILE     write every result below as JSON
 //     --map-eval         score the keyframe map against a reference cloud built
 //                        from ground-truth poses and Kinect depth (raw, voxel
-//                        grid, voxel grid + outlier removal)
+//                        grid, voxel grid + statistical or radius outlier removal)
 //
 // With --depth neural the network's depth replaces the Kinect depth everywhere
 // (tracking and mapping), i.e. an RGB-only run. The sensor depth is then used
@@ -65,6 +69,10 @@ using app::printStage;
 namespace {
 
 constexpr double kMapVoxelM = 0.01;
+// Radius outlier removal, scored by --map-eval: a point needs this many
+// others within this radius (PCL's RadiusOutlierRemoval).
+constexpr double kRadiusFilterM = 0.05;
+constexpr int kRadiusFilterNeighbors = 8;
 
 struct Options {
   fs::path sequence;
@@ -78,10 +86,13 @@ struct Options {
   int max_features = 1000;
   std::string depth = "sensor";
   Device device = Device::DirectML;
+  std::string depth_model = "da2-s";
   int depth_height = 392;
   double depth_edge = 0.0;
   double depth_align = 0.0;
   bool frame_to_frame = false;
+  std::string icp = "off";
+  std::string icp_method = "plane";
   bool slam = false;
   int ba_window = 8;
   bool loops = true;
@@ -108,10 +119,13 @@ Options parseArgs(int argc, char** argv) {
     else if (arg == "--depth") o.depth = value();
     else if (arg == "--device") o.device = parseDevice(value());
     else if (arg == "--models") o.models = value();
+    else if (arg == "--depth-model") o.depth_model = value();
     else if (arg == "--depth-height") o.depth_height = std::stoi(value());
     else if (arg == "--depth-edge") o.depth_edge = std::stod(value());
     else if (arg == "--depth-align") o.depth_align = std::stod(value());
     else if (arg == "--frame-to-frame") o.frame_to_frame = true;
+    else if (arg == "--icp") o.icp = value();
+    else if (arg == "--icp-method") o.icp_method = value();
     else if (arg == "--slam") o.slam = true;
     else if (arg == "--ba-window") o.ba_window = std::stoi(value());
     else if (arg == "--no-loops") o.loops = false;
@@ -124,6 +138,10 @@ Options parseArgs(int argc, char** argv) {
   if (o.depth != "sensor" && o.depth != "neural") throw std::invalid_argument("--depth: sensor | neural");
   if (o.max_features < 1) throw std::invalid_argument("--max-features must be positive");
   if (o.depth_align < 0.0 || o.depth_align > 1.0) throw std::invalid_argument("--depth-align: 0..1");
+  if (depthModel(o.depth_model).output != DepthOutput::MetricDepth) {
+    throw std::invalid_argument("--depth-model " + o.depth_model +
+                                " predicts relative depth; tracking needs a metric model (da2-s, da2-b)");
+  }
   if (o.backend_matcher.empty()) o.backend_matcher = o.matcher;
   for (const auto& m : {o.matcher, o.backend_matcher}) {
     if (m != "ratio" && m != "lightglue") throw std::invalid_argument("--matcher: ratio | lightglue");
@@ -131,6 +149,14 @@ Options parseArgs(int argc, char** argv) {
       throw std::invalid_argument("LightGlue matches SuperPoint features: add --features superpoint");
   }
   if (o.slam && o.frame_to_frame) throw std::invalid_argument("--slam needs keyframe tracking");
+  if (o.icp != "off" && o.icp != "refine" && o.icp != "only") throw std::invalid_argument("--icp: off | refine | only");
+  if (o.icp_method != "point" && o.icp_method != "plane") throw std::invalid_argument("--icp-method: point | plane");
+  if (o.icp == "only" && o.matcher != "ratio") {
+    throw std::invalid_argument("--icp only tracks without feature matching: drop --matcher");
+  }
+  if (o.icp == "only" && o.depth_align > 0.0) {
+    throw std::invalid_argument("--depth-align needs PnP inliers, which --icp only does not have");
+  }
   if (o.vocabulary.empty()) o.vocabulary = o.models / ("vocab_" + o.features + ".bin");
   return o;
 }
@@ -286,9 +312,9 @@ int run(const Options& opt) {
   }
   std::optional<NeuralDepth> depth_net;
   if (opt.depth == "neural") {
-    depth_net.emplace(opt.models / "depth_anything_v2_vits_indoor_dynamic.onnx", opt.device, image_size,
-                      opt.depth_height);
-    std::printf("Depth model (input %dx%d)\n%s", depth_net->inputSize().width, depth_net->inputSize().height,
+    depth_net.emplace(opt.models, depthModel(opt.depth_model), opt.device, image_size, opt.depth_height);
+    std::printf("Depth model %s (input %dx%d)\n%s", opt.depth_model.c_str(), depth_net->inputSize().width,
+                depth_net->inputSize().height,
                 depth_net->describe().c_str());
   }
 
@@ -303,7 +329,13 @@ int run(const Options& opt) {
   OdometryParams odometry_params = opt.frame_to_frame ? OdometryParams::frameToFrame() : OdometryParams{};
   odometry_params.depth_edge_threshold = opt.depth_edge;
   odometry_params.depth_scale_alignment = opt.depth_align;
+  odometry_params.icp_mode = opt.icp == "refine" ? IcpMode::Refine : opt.icp == "only" ? IcpMode::Only : IcpMode::Off;
+  odometry_params.icp.method = opt.icp_method == "point" ? IcpMethod::PointToPoint : IcpMethod::PointToPlane;
+  // Refine starts at the PnP pose; Only starts at a constant-velocity guess, so it needs a wider search.
+  if (opt.icp == "only") odometry_params.icp.max_correspondence_m = 0.10;
   RgbdOdometry odometry(sequence.camera, odometry_params, track_lightglue ? &*lightglue : nullptr);
+  // ICP-only odometry uses no features; the backend still does.
+  const bool need_features = opt.icp != "only" || opt.slam;
 
   std::optional<Vocabulary> vocabulary;
   std::optional<SlamBackend> backend;
@@ -337,6 +369,8 @@ int run(const Options& opt) {
   const bool build_map = !opt.map.empty() || opt.map_eval;
   std::size_t lost = 0, keyframes = 0;
   double correspondences = 0.0, inliers = 0.0;
+  std::size_t icp_runs = 0, icp_accepted = 0;
+  double icp_fitness = 0.0, icp_rmse = 0.0;
 
   const Stopwatch wall;
   for (std::size_t i = 0; i < sequence.frames.size(); ++i) {
@@ -366,7 +400,7 @@ int run(const Options& opt) {
     }
 
     Features features;
-    timed(extract_ms, [&] { features = extract(frame.gray); });
+    if (need_features) timed(extract_ms, [&] { features = extract(frame.gray); });
     if (superpoint) feature_split.add(superpoint->lastTiming());
 
     TrackResult result;
@@ -408,6 +442,12 @@ int run(const Options& opt) {
     if (result.status == TrackStatus::Lost) ++lost;
     correspondences += result.correspondences;
     inliers += result.inliers;
+    if (result.icp_fitness > 0.0) {
+      ++icp_runs;
+      icp_fitness += result.icp_fitness;
+      icp_rmse += result.icp_rmse_m;
+    }
+    if (result.icp_accepted) ++icp_accepted;
     tracked.push_back({frame.id, frame.timestamp, result});
   }
   const double wall_s = wall.elapsedMs() / 1000.0;
@@ -426,6 +466,16 @@ int run(const Options& opt) {
   const double n = static_cast<double>(tracked.size());
   std::printf("Tracking  %zu/%zu frames tracked, %zu lost, %zu keyframes; mean %.0f correspondences, %.0f inliers\n",
               tracked.size() - lost, tracked.size(), lost, keyframes, correspondences / n, inliers / n);
+  app::JsonObject icp_json;
+  if (opt.icp != "off") {
+    const double runs = std::max<double>(1.0, static_cast<double>(icp_runs));
+    std::printf("ICP       %s, point-to-%s: accepted on %zu of %zu frames; mean fitness %.3f, RMSE %.2f cm\n",
+                opt.icp.c_str(), opt.icp_method.c_str(), icp_accepted, tracked.size() - 1, icp_fitness / runs,
+                icp_rmse / runs * 100);
+    icp_json.add("method", opt.icp_method).add("runs", static_cast<double>(icp_runs));
+    icp_json.add("accepted", static_cast<double>(icp_accepted)).add("fitness", icp_fitness / runs);
+    icp_json.add("rmse_m", icp_rmse / runs);
+  }
   if (backend) {
     std::printf("Backend   %zu keyframes, %zu loop closures\n", backend->keyframeCount(),
                 backend->loopClosures().size());
@@ -482,7 +532,10 @@ int run(const Options& opt) {
   metrics.add("max_features", static_cast<double>(opt.max_features));
   metrics.add("device", deviceName(opt.device)).add("depth_edge", opt.depth_edge);
   metrics.add("depth_align", opt.depth_align);
+  metrics.add("depth_model", opt.depth == "neural" ? opt.depth_model : "none");
   metrics.add("tracking", opt.frame_to_frame ? "frame-to-frame" : "keyframe");
+  metrics.add("icp_mode", opt.icp);
+  if (opt.icp != "off") metrics.add("icp", icp_json);
   metrics.add("backend", !opt.slam ? "off" : opt.loops ? "ba+loops" : "ba");
   metrics.add("frames", n).add("lost", static_cast<double>(lost)).add("keyframes", static_cast<double>(keyframes));
   metrics.add("correspondences", correspondences / n).add("inliers", inliers / n);
@@ -533,6 +586,10 @@ int run(const Options& opt) {
     const PointCloud filtered = removeStatisticalOutliers(voxelized);
     std::printf("Map       %zu raw points -> %zu after %.0f cm voxel grid -> %zu after outlier removal (%.0f ms)\n",
                 raw.size(), voxelized.size(), kMapVoxelM * 100, filtered.size(), t.elapsedMs());
+    // Scored only: the exported map keeps the statistical filter.
+    const PointCloud radius_filtered = opt.map_eval ? removeRadiusOutliers(voxelized, kRadiusFilterM,
+                                                                           kRadiusFilterNeighbors)
+                                                    : PointCloud{};
     if (!opt.map.empty()) {
       app::writeMap(opt.map, filtered);
       std::printf("Map written to %s\n", opt.map.string().c_str());
@@ -549,6 +606,7 @@ int run(const Options& opt) {
       map_json.add("raw", scoreMap("raw (no filtering)", alignCloud(raw, alignment), reference));
       map_json.add("voxel", scoreMap("voxel grid", alignCloud(voxelized, alignment), reference));
       map_json.add("filtered", scoreMap("voxel grid + outliers", alignCloud(filtered, alignment), reference));
+      map_json.add("radius", scoreMap("voxel grid + radius", alignCloud(radius_filtered, alignment), reference));
       metrics.add("map", map_json);
     }
   }
@@ -571,7 +629,8 @@ int main(int argc, char** argv) {
     std::cerr << "error: " << e.what() << "\nusage: neuroslam_vo <tum_sequence_dir> [--out FILE] [--map FILE]"
               << " [--features orb|superpoint] [--matcher ratio|lightglue] [--backend-matcher ratio|lightglue]"
               << " [--max-features N] [--depth sensor|neural] [--device cpu|dml] [--models DIR]"
-              << " [--depth-height N] [--depth-edge R] [--depth-align A] [--frame-to-frame] [--slam] [--ba-window N] [--no-loops]"
+              << " [--depth-model NAME] [--depth-height N] [--depth-edge R] [--depth-align A] [--frame-to-frame] [--slam] [--ba-window N] [--no-loops]"
+              << " [--icp off|refine|only] [--icp-method point|plane]"
               << " [--vocab FILE] [--metrics FILE] [--map-eval]\n";
     return 2;
   } catch (const std::exception& e) {

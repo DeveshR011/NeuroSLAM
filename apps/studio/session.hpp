@@ -38,6 +38,7 @@ struct SessionConfig {
   std::string features = "orb";      // orb | superpoint
   std::string matcher = "ratio";     // ratio | lightglue (SuperPoint only), for tracking and the backend
   std::string depth = "sensor";      // sensor | neural (the webcam needs neural)
+  std::string depth_model = "da2-s";  // neural depth: a metric model of depthModels()
   Device device = Device::DirectML;
   std::filesystem::path models = "models";
   bool slam = true;                  // local BA backend
@@ -48,7 +49,7 @@ struct SessionConfig {
   bool every_frame = true;           // true: no frame is dropped (same result as neuroslam_vo)
   bool pacing = true;                // replay at `fps`; false = as fast as frames load
   double fps = 30.0;
-  double duration_s = 0.0;           // dataset: stop after this much stream time; 0 = whole sequence
+  double duration_s = 0.0;           // stop after this much stream time; 0 = whole sequence / until stopped
 };
 
 enum class SessionState { Idle, Loading, Running, Paused, Finished, Failed };

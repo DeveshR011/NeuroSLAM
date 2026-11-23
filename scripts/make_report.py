@@ -1,4 +1,4 @@
-"""Builds the Phase 7 report (and Phase 8's LightGlue results) from results/phase7
+"""Builds the Phase 7 report (and the results of Phases 8-10) from results/phase7
 (see run_experiments.py).
 
 Writes the tables between the GENERATED markers of docs/EXPERIMENTS.md (text
@@ -58,6 +58,16 @@ CONFIGS = {
     "odo_sp_net_a1": ("SuperPoint + network depth, scale chained (1), odometry", "net"),
     "slam_sp_net_a05": ("SuperPoint + network depth, scale aligned (0.5), BA + loops", "net"),
     "slam_sp_net_a1": ("SuperPoint + network depth, scale chained (1), BA + loops", "net"),
+    # Phase 10: ICP on the depth images (--icp refine | only), and other depth networks.
+    "odo_orb_icp": ("ORB, PnP + ICP (point-to-plane), odometry", "kinect"),
+    "odo_orb_icp_point": ("ORB, PnP + ICP (point-to-point), odometry", "kinect"),
+    "odo_sp_icp": ("SuperPoint, PnP + ICP (point-to-plane), odometry", "kinect"),
+    "odo_icp": ("ICP only (point-to-plane), odometry", "kinect"),
+    "odo_icp_point": ("ICP only (point-to-point), odometry", "kinect"),
+    "slam_sp_edge_icp": ("Full RGB-D + ICP (point-to-plane), BA + loops", "kinect"),
+    "odo_sp_net_fp16": ("SuperPoint + network depth (ViT-S FP16), odometry", "net"),
+    "odo_sp_net_b": ("SuperPoint + network depth (ViT-B), odometry", "net"),
+    "slam_sp_net_b": ("SuperPoint + network depth (ViT-B), BA + loops", "net"),
 }
 
 # Experiment 1c: each system with the ratio test (first, the baseline) and LightGlue.
@@ -87,6 +97,32 @@ ALIGN_GROUPS = [
      [("off", "odo_sp_net"), ("0.5", "odo_sp_net_a05"), ("1 (chain)", "odo_sp_net_a1")]),
     ("BA + loops, network depth (Sim(3))", "ate_sim3_m",
      [("off", "slam_sp_net"), ("0.5", "slam_sp_net_a05"), ("1 (chain)", "slam_sp_net_a1")]),
+]
+
+# Experiment 4 (Phase 10): ICP on the Kinect depth (baseline: PnP alone).
+ICP_GROUPS = [
+    ("ORB odometry", "ate_m",
+     [("PnP", "odo_orb"), ("PnP + ICP, point-to-plane", "odo_orb_icp"), ("PnP + ICP, point-to-point", "odo_orb_icp_point"),
+      ("ICP only, point-to-plane", "odo_icp"), ("ICP only, point-to-point", "odo_icp_point")]),
+    ("SuperPoint odometry", "ate_m", [("PnP", "odo_sp"), ("PnP + ICP, point-to-plane", "odo_sp_icp")]),
+    ("Full RGB-D, BA + loops", "ate_m", [("PnP", "slam_sp_edge"), ("PnP + ICP, point-to-plane", "slam_sp_edge_icp")]),
+]
+
+# Experiment 2c (Phase 10): the depth network behind RGB-only tracking (baseline: ViT-S FP32).
+DEPTH_GROUPS = [
+    ("Odometry, network depth (Sim(3))", "ate_sim3_m",
+     [("ViT-S", "odo_sp_net"), ("ViT-S, FP16", "odo_sp_net_fp16"), ("ViT-B", "odo_sp_net_b")]),
+    ("BA + loops, network depth (Sim(3))", "ate_sim3_m", [("ViT-S", "slam_sp_net"), ("ViT-B", "slam_sp_net_b")]),
+]
+
+# Experiment 2c: depth models in the per-sequence evaluations (file, model) and their row labels.
+DEPTH_EVAL_ROWS = [
+    ("depth_eval.json", "da2-s", "Depth Anything V2-S (metric indoor)", "DirectML"),
+    ("depth_eval.json", "da2-s-fp16", "Depth Anything V2-S, FP16", "DirectML"),
+    ("depth_eval.json", "da2-b", "Depth Anything V2-B (metric indoor)", "DirectML"),
+    ("depth_eval.json", "midas-s", "MiDaS v2.1 small (relative)", "DirectML"),
+    ("depth_eval_cpu.json", "da2-s", "Depth Anything V2-S", "CPU"),
+    ("depth_eval_cpu.json", "da2-s-int8", "Depth Anything V2-S, INT8", "CPU"),
 ]
 
 # Reference palette (dataviz skill, light mode): categorical slots in fixed order.
@@ -197,9 +233,9 @@ def exp1c_table(data):
     return table(header, rows)
 
 
-def matcher_table(data, groups=MATCHER_GROUPS, variant="Matcher", baseline="ratio test"):
+def matcher_table(data, groups=MATCHER_GROUPS, variant="Matcher", baseline="ratio test", system="System (SuperPoint)"):
     """ATE per sequence for each group's variants; the first variant of a group is its baseline."""
-    header = ["System (SuperPoint)", variant] + [SEQ_LABEL[s] for s in SEQUENCES] + \
+    header = [system, variant] + [SEQ_LABEL[s] for s in SEQUENCES] + \
              ["Mean", f"Change vs {baseline}", "ms / frame", "Keyframes (all sequences)"]
     rows = []
     for system, key, variants in groups:
@@ -323,6 +359,83 @@ def exp3_tables(data):
     return bench_table, seq_table
 
 
+def icp_detail_table(data):
+    """ICP's own numbers in the odometry runs: how often its pose was used, and its fit."""
+    header = ["Sequence", "Configuration", "ICP pose used", "Fitness", "RMSE", "Keyframes", "Tracking p50 / p95"]
+    rows = []
+    for seq in SEQUENCES:
+        for cfg in ["odo_orb", "odo_orb_icp", "odo_orb_icp_point", "odo_icp", "odo_icp_point"]:
+            m = data.get((seq, cfg))
+            if not m:
+                continue
+            icp, track = m.get("icp"), m["latency_ms"]["track"]
+            used = f"{icp['accepted'] / (m['frames'] - 1):.1%}" if icp else "–"
+            rows.append([SEQ_LABEL[seq], CONFIGS[cfg][0].replace(", odometry", ""), used,
+                         f"{icp['fitness']:.3f}" if icp else "–", f"{100 * icp['rmse_m']:.2f} cm" if icp else "–",
+                         f"{m['keyframes']:.0f}", f"{track['p50']:.1f} / {track['p95']:.1f} ms"])
+    return table(header, rows)
+
+
+def depth_eval_table():
+    """Experiment 2c: every depth model against the Kinect, mean over each sequence's evaluated frames."""
+    evals = {}
+    for seq in SEQUENCES:
+        for name in {row[0] for row in DEPTH_EVAL_ROWS}:
+            path = RESULTS / seq / name
+            if path.exists():
+                evals[(seq, name)] = json.loads(path.read_text(encoding="utf-8"))
+    if not evals:
+        return "_depth_eval*.json missing_", 0
+    header = ["Model", "Device", "Output"] + [f"AbsRel {SEQ_LABEL[s]}" for s in SEQUENCES] + \
+             ["Mean AbsRel", "Mean δ<1.25", "Median-scaled AbsRel", "Raw AbsRel", "Inference p50", "RAM", "GPU memory"]
+    rows = []
+    frames = 0
+    for name, model, label, device in DEPTH_EVAL_ROWS:
+        runs = [evals[(s, name)]["models"].get(model) if (s, name) in evals else None for s in SEQUENCES]
+        if not any(runs):
+            continue
+        frames = max(frames, sum(int(r["frames"]) for r in runs if r))
+        ok = [r for r in runs if r]
+        metric = ok[0]["output"] == "metric"
+        rows.append([label, device, "metric" if metric else "relative inverse"] +
+                    [f"{r['affine']['abs_rel']:.3f}" if r else "–" for r in runs] +
+                    [f"{mean([r['affine']['abs_rel'] for r in ok]):.3f}", f"{mean([r['affine']['delta1'] for r in ok]):.3f}",
+                     f"{mean([r['median']['abs_rel'] for r in ok]):.3f}" if metric else "–",
+                     f"{mean([r['raw']['abs_rel'] for r in ok]):.3f}" if metric else "–",
+                     f"{mean([r['inference_ms']['p50'] for r in ok]):.1f} ms",
+                     f"{mean([r['ram_mb'] for r in ok]):.0f} MB",
+                     f"{mean([r['gpu_mb'] for r in ok]):.0f} MB" if all("gpu_mb" in r for r in ok) else "–"])
+    return table(header, rows), frames
+
+
+def precision_table():
+    """Experiment 3b: bench_precision.log, one bench process per model and device."""
+    log = RESULTS / "bench_precision.log"
+    if not log.exists():
+        return "_bench_precision.log missing_"
+    row = re.compile(r"^(\S+)\s+(cpu|dml)\s+(\d+x\d+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+(\S+)\s+(\S+)")
+    unsupported = re.compile(r"^(\S+)\s+(cpu|dml)\s+unsupported")
+    found = {}
+    for line in log.read_text(encoding="utf-8").splitlines():
+        if g := row.match(line):
+            found.setdefault((g[1], g[2]), (g[3], float(g[5]), float(g[6]), g[8], g[9]))
+        elif g := unsupported.match(line):
+            found.setdefault((g[1], g[2]), None)
+    header = ["Model", "Input", "CPU p50 / p95", "CPU RAM", "DirectML p50 / p95", "DirectML RAM", "DirectML GPU memory"]
+    rows = []
+    for model in dict.fromkeys(k[0] for k in found):
+        cells = []
+        size = next((found[(model, d)][0] for d in ("cpu", "dml") if found.get((model, d))), "–")
+        for device in ("cpu", "dml"):
+            r = found.get((model, device), "missing")
+            if r is None or r == "missing":
+                cells += ["unsupported" if r is None else "–", "–"] + (["–"] if device == "dml" else [])
+                continue
+            cells += [f"{r[1]:.1f} / {r[2]:.1f} ms", f"{r[3]} MB"] + ([f"{r[4]} MB"] if device == "dml" else [])
+        rows.append([model, size] + cells)
+    return table(header, rows)
+
+
 def ablation_table(data, full, rows_spec, metric):
     header = ["Configuration"] + [SEQ_LABEL[s] for s in SEQUENCES] + ["Mean", "Change vs full"]
     key = "ate_sim3_m" if metric == "sim3" else "ate_m"
@@ -340,13 +453,18 @@ def map_table(data):
     header = ["Sequence", "System", "Map", "Points", "Mean error", "p90 error", "> 5 cm", "Completeness (5 cm)"]
     rows = []
     for seq in SEQUENCES:
-        for cfg, system in [("slam_sp_edge", "RGB-D (SE(3))"), ("slam_sp_net", "RGB-only (Sim(3))"),
-                            ("slam_sp_lg_net", "RGB-only + LightGlue (Sim(3))")]:
+        for cfg, system in [("slam_sp_edge", "RGB-D (SE(3))"), ("slam_sp_edge_icp", "RGB-D + ICP (SE(3))"),
+                            ("slam_sp_net", "RGB-only (Sim(3))"), ("slam_sp_lg_net", "RGB-only + LightGlue (Sim(3))"),
+                            ("slam_sp_net_b", "RGB-only, ViT-B depth (Sim(3))")]:
             m = data.get((seq, cfg))
             if not m or "map" not in m:
                 continue
-            for key, label in [("raw", "no filtering"), ("voxel", "1 cm voxel grid"), ("filtered", "voxel + outlier removal")]:
-                v = m["map"][key]
+            for key, label in [("raw", "no filtering"), ("voxel", "1 cm voxel grid"),
+                               ("filtered", "voxel + statistical outlier removal"),
+                               ("radius", "voxel + radius outlier removal")]:
+                v = m["map"].get(key)
+                if not v:
+                    continue
                 rows.append([SEQ_LABEL[seq], system, label, f"{v['points']:,.0f}", f"{100 * v['accuracy_mean_m']:.2f} cm",
                              f"{100 * v['accuracy_p90_m']:.2f} cm", f"{100 * v['outliers_over_5cm']:.2f}%",
                              f"{100 * v['completeness_5cm']:.1f}%"])
@@ -357,7 +475,8 @@ def loop_table(data):
     header = ["Configuration"] + [SEQ_LABEL[s] for s in SEQUENCES]
     rows = []
     for cfg in ["slam_sp_edge", "slam_orb_edge", "slam_sp", "slam_sp_lgt", "slam_sp_lgb", "slam_sp_lg", "slam_sp_512",
-                "slam_sp_lg_512", "slam_sp_net", "slam_orb_net", "slam_sp_lg_net", "slam_sp_net_a05", "slam_sp_net_a1"]:
+                "slam_sp_lg_512", "slam_sp_edge_icp", "slam_sp_net", "slam_orb_net", "slam_sp_lg_net", "slam_sp_net_a05",
+                "slam_sp_net_a1", "slam_sp_net_b"]:
         cells = []
         for seq in SEQUENCES:
             m = data.get((seq, cfg))
@@ -513,6 +632,7 @@ def main():
     frames = {s: int(data[(s, "odo_orb")]["frames"]) for s in SEQUENCES if (s, "odo_orb") in data}
     bench_table, seq_table = exp3_tables(data)
     scale_table, diag_table, align_map_table = exp2b_tables(data)
+    depth_models_table, depth_eval_frames = depth_eval_table()
     rgbd_rows = [("Full RGB-D (SuperPoint + edge filter, BA + loops)", "slam_sp_edge"),
                  ("− learned features (ORB)", "slam_orb_edge"),
                  ("− loop closure (BA only)", "ba_sp_edge"),
@@ -597,6 +717,21 @@ map-filtering ablation below:
 
 {align_map_table}
 
+### Experiment 2c (Phase 10): depth networks
+Every model predicts every 10th frame of each sequence ({depth_eval_frames} frames per model in all) and is
+scored against the Kinect (`neuroslam_bench --depth-eval`). The common protocol fits a least-squares scale
+and shift to the inverse depth of each frame, the only fair one for MiDaS, whose output is relative inverse
+depth; the metric models are also scored raw and with one median scale per frame. INT8 has no DirectML
+kernels, so it is compared with the FP32 model on the CPU. Latency is inference only, memory the growth of
+the process from before loading the model to after the last frame.
+
+{depth_models_table}
+
+Tracking with each network's depth (SuperPoint, RGB only). MiDaS cannot drive tracking: it has no metric
+scale at all, not even a consistent one between frames.
+
+{matcher_table(data, DEPTH_GROUPS, "Depth network", "ViT-S")}
+
 ### Experiment 3: CPU vs DirectML inference
 `neuroslam_bench` (50 iterations on the first fr1/desk frame; the inputs are fixed-size, so the numbers
 do not depend on the sequence). LightGlue matches that frame with frame 10, using the SuperPoint
@@ -613,6 +748,28 @@ GPU inference inside the full runs, per sequence (from the odometry runs):
 
 {seq_table}
 
+### Experiment 3b (Phase 10): FP32, FP16 and INT8
+`scripts/convert_models.py` converts SuperPoint and Depth Anything V2-S to FP16 (weights and arithmetic, FP32
+inputs and outputs) and INT8 (dynamic quantization of the weights; activations are quantized at run time).
+One `neuroslam_bench` process per model and device (`bench_precision.log`), so "RAM" and "GPU memory" are
+that model's own growth of the working set and of dedicated + shared video memory, measured after its
+timed calls. A model a device cannot run is "unsupported".
+
+{precision_table()}
+
+### Experiment 4 (Phase 10): ICP on the depth images (Kinect depth, ATE SE(3), cm)
+`--icp refine` refines each PnP pose by ICP of the frame's depth against its keyframe's; `--icp only` drops
+feature matching and starts ICP from a constant-velocity guess. Both clouds are the depth sampled every 4
+pixels and voxel-downsampled to 2 cm, matched by nearest neighbour within 5 cm (refine) or 10 cm (only).
+
+{matcher_table(data, ICP_GROUPS, "Tracking", "PnP", "System")}
+
+"ICP pose used" counts the frames whose pose came from ICP (refine falls back to the PnP pose below a
+fitness of 0.3; ICP only is lost there). Fitness is the share of the frame's points with a match, RMSE
+their point-to-point distance.
+
+{icp_detail_table(data)}
+
 ### Ablations: RGB-D system (ATE SE(3), cm)
 "Change vs full" is the geometric mean over sequences of ATE / ATE(full) − 1.
 
@@ -622,6 +779,9 @@ GPU inference inside the full runs, per sequence (from the odometry runs):
 {ablation_table(data, "slam_sp_net", rgb_rows, "sim3")}
 
 ### Ablation: point-cloud filtering (map vs ground-truth reference)
+Statistical outlier removal drops points whose mean distance to their 16 nearest neighbours is more than
+2 standard deviations above the cloud's mean (the exported map); radius outlier removal (Phase 10) drops
+points with fewer than 8 others within 5 cm.
 Reference: the same keyframes placed with ground-truth poses and back-projected
 with Kinect depth (stride 4, ≤ 4 m), 1 cm voxel grid. Maps are aligned with the
 trajectory's ATE alignment. Error = distance from each map point to the nearest

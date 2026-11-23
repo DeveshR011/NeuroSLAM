@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <random>
 
 #include <gtest/gtest.h>
@@ -264,4 +266,149 @@ TEST(RgbdOdometry, ReportsLostWithLastPoseWhenNothingMatches) {
   EXPECT_EQ(result.status, TrackStatus::Lost);
   EXPECT_FALSE(result.is_keyframe);
   expectPoseNear(result.T_world_cam, kPath[1], 1e-3);
+}
+
+// A distortion-free camera inside an axis-aligned box room: dense depth by
+// ray casting the walls, plus landmarks with random descriptors on them. The
+// walls, floor and ceiling constrain all six degrees of freedom for ICP.
+class BoxRoom {
+ public:
+  inline static const CameraIntrinsics kCamera{517.3, 516.5, 318.6, 255.3, {}};
+
+  BoxRoom() {
+    std::mt19937 rng(7);
+    std::uniform_real_distribution<double> u(20.0, 620.0), v(20.0, 460.0);
+    for (int i = 0; i < 400; ++i) {
+      const Eigen::Vector3d ray = pixelRay(u(rng), v(rng));
+      landmarks_.push_back(ray * distance(Eigen::Vector3d::Zero(), ray));  // seen from the origin
+    }
+    descriptors_.create(static_cast<int>(landmarks_.size()), 32, CV_8U);
+    cv::randu(descriptors_, 0, 256);
+  }
+
+  std::pair<RgbdFrame, Features> render(const Pose& T_world_cam, std::uint64_t id) const {
+    RgbdFrame frame;
+    frame.id = id;
+    frame.depth.create(480, 640, CV_32F);
+    for (int v = 0; v < frame.depth.rows; ++v) {
+      for (int u = 0; u < frame.depth.cols; ++u) {
+        // The ray has unit z in the camera, so its length parameter is the depth.
+        const Eigen::Vector3d ray = T_world_cam.linear() * pixelRay(u, v);
+        frame.depth.at<float>(v, u) = static_cast<float>(distance(T_world_cam.translation(), ray));
+      }
+    }
+    Features features;
+    for (std::size_t l = 0; l < landmarks_.size(); ++l) {
+      const Eigen::Vector3d p = T_world_cam.inverse() * landmarks_[l];
+      const cv::Point2f px(static_cast<float>(kCamera.fx * p.x() / p.z() + kCamera.cx),
+                           static_cast<float>(kCamera.fy * p.y() / p.z() + kCamera.cy));
+      if (p.z() < 0.5 || px.x < 0 || px.y < 0 || px.x > 639 || px.y > 479) continue;
+      features.keypoints.emplace_back(px, 1.0f);
+      features.descriptors.push_back(descriptors_.row(static_cast<int>(l)));
+    }
+    return {frame, features};
+  }
+
+ private:
+  static Eigen::Vector3d pixelRay(double u, double v) {
+    return {(u - kCamera.cx) / kCamera.fx, (v - kCamera.cy) / kCamera.fy, 1.0};
+  }
+
+  /// How many `ray`s from `origin` (inside the room) to the nearest wall.
+  static double distance(const Eigen::Vector3d& origin, const Eigen::Vector3d& ray) {
+    const Eigen::Vector3d lo(-2.0, -1.5, -1.0), hi(2.0, 1.5, 4.0);
+    double t = std::numeric_limits<double>::max();
+    for (int i = 0; i < 3; ++i) {
+      if (ray[i] > 0.0) t = std::min(t, (hi[i] - origin[i]) / ray[i]);
+      if (ray[i] < 0.0) t = std::min(t, (lo[i] - origin[i]) / ray[i]);
+    }
+    return t;
+  }
+
+  std::vector<Eigen::Vector3d> landmarks_;
+  cv::Mat descriptors_;
+};
+
+TEST(RgbdOdometry, IcpOnlyTracksDenseDepthWithoutFeatures) {
+  const BoxRoom room;
+  OdometryParams params;
+  params.icp_mode = IcpMode::Only;
+  params.icp.max_correspondence_m = 0.15;  // frame 1 moves 4.5 cm and 1.7 degrees with no motion model yet
+  params.icp.max_iterations = 50;
+  RgbdOdometry odometry(BoxRoom::kCamera, params);
+  const std::vector<bool> expected_keyframe{true, false, true, false};
+  for (std::size_t k = 0; k < kPath.size(); ++k) {
+    const RgbdFrame frame = room.render(kPath[k], k).first;
+    const TrackResult result = odometry.track(frame, Features{});
+    EXPECT_EQ(result.status, k == 0 ? TrackStatus::Initialized : TrackStatus::Tracked) << "frame " << k;
+    EXPECT_EQ(result.is_keyframe, expected_keyframe[k]) << "frame " << k;
+    expectPoseNear(result.T_world_cam, kPath[k], 2e-3);
+    if (k > 0) {
+      EXPECT_TRUE(result.icp_accepted);
+      EXPECT_GT(result.icp_fitness, 0.6);
+      EXPECT_EQ(result.inliers, 0);
+    }
+  }
+}
+
+TEST(RgbdOdometry, IcpRefinesThePnpPoseAndReportsItsFit) {
+  const BoxRoom room;
+  for (const IcpMethod method : {IcpMethod::PointToPoint, IcpMethod::PointToPlane}) {
+    SCOPED_TRACE(method == IcpMethod::PointToPoint ? "point-to-point" : "point-to-plane");
+    OdometryParams params;
+    params.icp_mode = IcpMode::Refine;
+    params.icp.method = method;
+    RgbdOdometry odometry(BoxRoom::kCamera, params);
+    for (std::size_t k = 0; k < kPath.size(); ++k) {
+      const auto [frame, features] = room.render(kPath[k], k);
+      const TrackResult result = odometry.track(frame, features);
+      ASSERT_NE(result.status, TrackStatus::Lost) << "frame " << k;
+      // The two clouds sample the walls at different points (the frames move
+      // between them), which biases point-to-point pairs; point-to-plane
+      // residuals do not care where on the plane a point lies.
+      expectPoseNear(result.T_world_cam, kPath[k], method == IcpMethod::PointToPlane ? 2e-3 : 1e-2);
+      if (k > 0) {
+        EXPECT_GT(result.inliers, 100);
+        EXPECT_TRUE(result.icp_accepted);
+        EXPECT_GT(result.icp_fitness, 0.9);
+        EXPECT_LT(result.icp_rmse_m, 0.02);  // nearest-neighbour distance between ~2 cm samplings
+      }
+    }
+  }
+}
+
+TEST(RgbdOdometry, IcpOnlyKeepsRotationsOrthonormalOverALongRun) {
+  // Frame-to-frame, so the constant-velocity guess builds on every previous
+  // pose: rounding in the pose products must not compound (it once grew about
+  // 4x per frame and scaled the clouds apart after ~25 frames).
+  const BoxRoom room;
+  OdometryParams params = OdometryParams::frameToFrame();
+  params.icp_mode = IcpMode::Only;
+  params.icp.max_correspondence_m = 0.10;
+  RgbdOdometry odometry(BoxRoom::kCamera, params);
+  for (std::size_t k = 0; k < 60; ++k) {
+    const double s = static_cast<double>(k);
+    const Pose truth = makePose({0.004 * s, -0.003 * s, 0.002 * s}, {0.01 * s, 0.004 * s, 0.006 * s});
+    const TrackResult result = odometry.track(room.render(truth, k).first, Features{});
+    ASSERT_NE(result.status, TrackStatus::Lost) << "frame " << k;
+    const Eigen::Matrix3d R = result.T_world_cam.linear();
+    EXPECT_LT((R.transpose() * R - Eigen::Matrix3d::Identity()).norm(), 1e-12) << "frame " << k;
+    // Frame-to-frame drift from resampling the walls each frame: ~0.4 mm per
+    // frame here, 2.5 cm over the 70 cm path.
+    expectPoseNear(result.T_world_cam, truth, 0.04);
+  }
+}
+
+TEST(RgbdOdometry, IcpOnlyIsLostWithoutDepthAndKeepsTheLastPose) {
+  const BoxRoom room;
+  OdometryParams params;
+  params.icp_mode = IcpMode::Only;
+  RgbdOdometry odometry(BoxRoom::kCamera, params);
+  odometry.track(room.render(kPath[0], 0).first, Features{});
+  RgbdFrame blank = room.render(kPath[1], 1).first;
+  blank.depth.setTo(0.f);
+  const TrackResult result = odometry.track(blank, Features{});
+  EXPECT_EQ(result.status, TrackStatus::Lost);
+  EXPECT_FALSE(result.icp_accepted);
+  expectPoseNear(result.T_world_cam, kPath[0], 1e-9);
 }

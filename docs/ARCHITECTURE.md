@@ -13,14 +13,14 @@ interface is introduced only when runtime polymorphism is actually needed
 
 ```mermaid
 graph LR
-    subgraph Built[Built - Phases 1-8]
+    subgraph Built[Built - Phases 1-10]
         core[core<br/>camera, pose, frame,<br/>timestamps, latency]
         io[io<br/>TUM reader, calibration files,<br/>trajectory files]
         inference[inference<br/>ONNX Runtime CPU / DirectML]
         features[features<br/>ORB, SuperPoint,<br/>ratio test, LightGlue]
-        depth[depth<br/>Depth Anything V2]
-        odometry[odometry<br/>PnP-RANSAC,<br/>keyframe RGB-D VO]
-        mapping[mapping<br/>point clouds, voxel grid,<br/>outlier removal, PLY/PCD]
+        depth[depth<br/>model registry: Depth Anything V2<br/>S / B, FP16, INT8; MiDaS]
+        odometry[odometry<br/>PnP-RANSAC, ICP refine / only,<br/>keyframe RGB-D VO]
+        mapping[mapping<br/>point clouds, voxel grid,<br/>outlier removal, ICP, PLY/PCD]
         eval[eval<br/>ATE, RPE, depth metrics]
         backend[backend<br/>BoW loop closure, local BA,<br/>pose graph - Ceres]
         runtime[runtime<br/>threads, bounded queues,<br/>replay + webcam sources]
@@ -31,7 +31,7 @@ graph LR
     features --> core
     features --> inference
     depth --> inference
-    odometry --> features
+    odometry --> features & mapping
     mapping --> core
     eval --> core
     backend --> odometry
@@ -53,8 +53,8 @@ algorithm testable with in-memory data.
 | 2. Image processing | `io` (decode, depth scaling); undistortion is done on keypoints, not images | 1 |
 | 3A. Classical vision | `features` (ORB + Hamming matching) | 1 |
 | 3B. Neural vision | `inference`, `depth`, `features` (SuperPoint, LightGlue) | 3, 8 |
-| 4. Visual odometry | `odometry` (keyframe-based) | 1, 2 |
-| 5. 3D reconstruction | `mapping` | 2 |
+| 4. Visual odometry | `odometry` (keyframe-based PnP; ICP refinement or ICP alone) | 1, 2, 10 |
+| 5. 3D reconstruction | `mapping` (clouds, filters, ICP registration) | 2, 10 |
 | 6. SLAM backend | `backend` | 4 |
 | 7. Visualization | `apps/studio` (Qt6 Perception Studio) | 6 |
 | Evaluation (spec section 13) | `eval`, `apps/neuroslam_bench`, `scripts/run_experiments.py` | 1, 3, 7 |
@@ -189,6 +189,7 @@ queue block instead of drop, so a GUI run reproduces `neuroslam_vo` exactly.
 - **Context.** PCL from vcpkg pulls about 16 Boost libraries plus flann and qhull (45–90 min build) for the three operations Phase 2 needs.
 - **Decision.** Voxel grid, PCL-style statistical outlier removal, and PLY/PCD export are implemented in `mapping` (~200 lines) on nanoflann (header-only KD-tree). Output files are PCL-compatible.
 - **Why.** Same results at a fraction of the dependency weight. Revisit when ICP / registration is needed (Phase 4); PCL can be added then without changing `PointCloud` users.
+- **Outcome (Phase 10).** ICP (ADR-020) and radius outlier removal were added the same way, in about 250 more lines on nanoflann and Eigen. PCL is still not needed.
 
 ### ADR-009: ONNX Runtime from Microsoft's prebuilt DirectML package, with static shapes
 - **Context.** vcpkg's `onnxruntime` port builds from source and is CPU-only. The laptop has an Intel iGPU (DirectML adapter 0) and an RTX 4050.
@@ -267,6 +268,25 @@ queue block instead of drop, so a GUI run reproduces `neuroslam_vo` exactly.
   - A is a fraction rather than a switch, so that each keyframe can be pulled only part of the way toward the map's scale.
 - **Why.** The estimate costs one median per frame, and it reuses the PnP inliers that tracking already has. It needs no new model and no change to BA.
 - **Outcome (Phase 9 experiments).** The estimate is unbiased, but its error is 1.5–5.4% per keyframe. The network's scale wanders by 7–16% and returns rather than drifting, so chaining keyframes (A = 1) turns the estimate's error into a random walk. That wins only on slow sequences (fr2/xyz full system −42%) and loses on fast ones (fr1/desk +68%). A = 0.5 gains nothing. A stays 0 by default.
+
+### ADR-019: Depth networks through a registry; reduced precision as separate model files
+- **Context.** The spec compares depth networks (Depth Anything, MiDaS, ZoeDepth) and FP32 / FP16 / INT8 inference. ZoeDepth publishes PyTorch checkpoints only (1.4 GB), no ONNX export.
+- **Decision.**
+  - `depthModels()` lists each network once: a name for the command line (`da2-s`, `da2-b`, `midas-s`, ...), its file, whether it predicts metric depth or relative inverse depth, and a fixed input size if the export has one. `NeuralDepth` takes an entry; the apps take `--depth-model NAME`.
+  - Depth Anything V2-B (metric indoor, ViT-B) stands in for ZoeDepth as the larger metric model. MiDaS v2.1 small is the relative-depth baseline.
+  - Tracking and mapping accept metric models only. A relative model is scored against the Kinect after a per-frame least-squares scale and shift in inverse depth (`alignInverseDepth`), the standard protocol for MiDaS, and every model is also scored that way so that they compare on equal terms.
+  - FP16 and INT8 are separate ONNX files written by `scripts/convert_models.py`: FP16 by ONNX Runtime's converter with FP32 inputs and outputs, INT8 by dynamic quantization of the weights. The C++ side treats them as ordinary models.
+- **Why.** A registry keeps the model list in one place for the apps, the studio, the benchmark and the tests. Converting offline keeps the converter (Python, `onnx`, `onnxruntime`) out of the build and out of the runtime.
+- **Cost.** The DirectML package has no kernels for the INT8 integer operators, so INT8 runs on the CPU only, and FP16 is a GPU format (the CPU provider runs it slower than FP32 or not at all).
+
+### ADR-020: ICP in `mapping`; the odometry may depend on `mapping`
+- **Context.** The spec asks for point-to-point and point-to-plane ICP. The tracker is feature-based (PnP), and the depth images carry geometry it does not use.
+- **Decision.**
+  - `IcpTarget` (in `mapping`) holds a target cloud, its kd-tree and its PCA normals, and aligns any number of source clouds to it. Point-to-point uses the closed-form rigid fit (Umeyama); point-to-plane takes one Gauss-Newton step of the linearized normal-distance cost per iteration. Correspondences are nearest neighbours within a distance gate.
+  - `OdometryParams::icp_mode`: `Refine` refines each PnP pose by ICP of the frame's depth against its keyframe's, and keeps the PnP pose if too few points match; `Only` skips feature matching and starts ICP from a constant-velocity guess. Each keyframe builds its target once.
+  - So `odometry` links `mapping`. The dependency still points toward `core`, and `mapping` depends on nothing but `core`.
+- **Why.** ICP is registration, which is the mapping module's domain. Keeping it there leaves it usable by the backend or the map later, and the tracker only decides when to call it.
+- **Note.** Products of poses drift off SO(3) by rounding, and `Isometry3d::inverse()` transposes the rotation as if they did not. The constant-velocity guess multiplies a pose by an inverse and a pose every frame, which roughly quadrupled that drift per frame until ICP-only tracking failed after about 25 frames on fr1/xyz. The tracker now projects those poses back onto SO(3), and a 60-frame test checks it.
 
 ## 5. Known limitations
 - No relocalization and no keyframe culling. A long tracking failure is unrecoverable, and memory grows with keyframes: about 0.1 MB each for ORB and 1.2 MB each for SuperPoint.

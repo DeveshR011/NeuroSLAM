@@ -107,6 +107,24 @@ TEST(DepthMetrics, ScaleErrorIsRemovedByMedianAlignment) {
   EXPECT_NEAR(aligned.scale, 1.0 / 1.1, 1e-6);
 }
 
+TEST(DepthMetrics, InverseDepthAlignmentRemovesScaleAndShift) {
+  // A relative model (MiDaS) predicts 3 / depth + 0.2: affine in inverse depth.
+  cv::Mat reference(8, 8, CV_32F);
+  cv::randu(reference, 0.5, 4.0);
+  reference.at<float>(0, 0) = 0.0f;  // invalid sensor pixel: ignored by the fit
+  cv::Mat inverse = inverseDepth(reference) * 3.0 + 0.2;
+  inverse.at<float>(0, 0) = 0.2f;
+
+  InverseDepthFit fit;
+  const cv::Mat aligned = alignInverseDepth(inverse, reference, &fit);
+  EXPECT_EQ(fit.pixels, 63u);
+  EXPECT_NEAR(fit.scale, 1.0 / 3.0, 1e-5);
+  EXPECT_NEAR(fit.shift, -0.2 / 3.0, 1e-5);
+  const DepthMetrics m = computeDepthMetrics(aligned, reference, false);
+  EXPECT_NEAR(m.abs_rel, 0.0, 1e-5);
+  EXPECT_DOUBLE_EQ(m.delta1, 1.0);
+}
+
 TEST(Rpe, MeasuresDriftPerSecond) {
   // Ground truth moves at 1 m/s along x; the estimate at 1.1 m/s.
   Trajectory gt, est;

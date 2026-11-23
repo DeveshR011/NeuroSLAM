@@ -22,9 +22,10 @@ neuroslam_module(depth depth/neural_depth.cpp)
 target_link_libraries(neuroslam_depth PUBLIC neuroslam::core neuroslam::inference PRIVATE opencv_imgproc)
 
 neuroslam_module(odometry odometry/pnp.cpp odometry/rgbd_odometry.cpp)
-target_link_libraries(neuroslam_odometry PUBLIC neuroslam::core neuroslam::features PRIVATE opencv_calib3d)
+target_link_libraries(neuroslam_odometry PUBLIC neuroslam::core neuroslam::features neuroslam::mapping
+  PRIVATE opencv_calib3d)
 
-neuroslam_module(mapping mapping/point_cloud.cpp)
+neuroslam_module(mapping mapping/point_cloud.cpp mapping/registration.cpp)
 target_link_libraries(neuroslam_mapping PUBLIC neuroslam::core PRIVATE nanoflann::nanoflann)
 
 neuroslam_module(eval eval/metrics.cpp eval/depth_metrics.cpp)

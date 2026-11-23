@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <numbers>
+#include <ostream>
 #include <random>
 #include <sstream>
 #include <string>
@@ -6,8 +8,35 @@
 #include <gtest/gtest.h>
 
 #include "mapping/point_cloud.hpp"
+#include "mapping/registration.hpp"
 
 using namespace neuroslam;
+
+namespace neuroslam {
+// Names the method in parameterized test listings (and so in ctest).
+void PrintTo(IcpMethod method, std::ostream* os) {
+  *os << (method == IcpMethod::PointToPoint ? "PointToPoint" : "PointToPlane");
+}
+}  // namespace neuroslam
+
+namespace {
+
+/// Random points on three perpendicular 1 m squares meeting at the origin (a
+/// floor and two walls): enough structure to fix all six degrees of freedom.
+std::vector<Eigen::Vector3f> cornerPoints(int per_plane, unsigned seed) {
+  std::mt19937 rng(seed);
+  std::uniform_real_distribution<float> u(0.f, 1.f);
+  std::vector<Eigen::Vector3f> points;
+  for (int i = 0; i < per_plane; ++i) {
+    const float a = u(rng), b = u(rng);
+    points.emplace_back(a, b, 0.f);
+    points.emplace_back(a, 0.f, b);
+    points.emplace_back(0.f, a, b);
+  }
+  return points;
+}
+
+}  // namespace
 
 TEST(CloudFromRgbd, BackProjectsIntoWorldWithColour) {
   const CameraIntrinsics cam{500.0, 500.0, 2.0, 2.0, {}};
@@ -51,6 +80,75 @@ TEST(StatisticalOutlierRemoval, DropsIsolatedPoint) {
   const PointCloud out = removeStatisticalOutliers(cloud, 8, 2.0);
   EXPECT_GT(out.size(), 450u);
   EXPECT_TRUE(std::none_of(out.begin(), out.end(), [](const auto& p) { return p.x > 0.5f; }));
+}
+
+TEST(RadiusOutlierRemoval, DropsPointsWithFewNeighbours) {
+  std::mt19937 rng(5);
+  std::normal_distribution<float> n(0.f, 0.01f);
+  PointCloud cloud;
+  for (int i = 0; i < 500; ++i) cloud.push_back({n(rng), n(rng), n(rng)});
+  cloud.push_back({0.5f, 0.f, 0.f});
+  cloud.push_back({0.52f, 0.f, 0.f});  // a pair: each has one neighbour within 5 cm
+
+  EXPECT_EQ(removeRadiusOutliers(cloud, 0.05, 1).size(), 502u);
+  const PointCloud out = removeRadiusOutliers(cloud, 0.05, 2);
+  EXPECT_EQ(out.size(), 500u);
+  EXPECT_TRUE(std::none_of(out.begin(), out.end(), [](const auto& p) { return p.x > 0.4f; }));
+  EXPECT_THROW(removeRadiusOutliers(cloud, 0.0, 2), std::invalid_argument);
+}
+
+TEST(EstimateNormals, PlaneNormalsFaceTheViewpoint) {
+  std::mt19937 rng(3);
+  std::uniform_real_distribution<float> u(-0.5f, 0.5f);
+  std::vector<Eigen::Vector3f> points;
+  for (int i = 0; i < 400; ++i) points.emplace_back(u(rng), u(rng), 2.f);
+  const std::vector<Eigen::Vector3f> normals = estimateNormals(points, 10, Eigen::Vector3f::Zero());
+  ASSERT_EQ(normals.size(), points.size());
+  for (const Eigen::Vector3f& normal : normals) EXPECT_NEAR(normal.z(), -1.f, 1e-4f);
+}
+
+class IcpRecovery : public ::testing::TestWithParam<IcpMethod> {};
+
+TEST_P(IcpRecovery, RecoversKnownRigidMotion) {
+  const std::vector<Eigen::Vector3f> target = cornerPoints(600, 11);
+  Pose T_true = Pose::Identity();
+  T_true.linear() =
+      Eigen::AngleAxisd(5.0 * std::numbers::pi / 180.0, Eigen::Vector3d(1, 2, 3).normalized()).toRotationMatrix();
+  T_true.translation() = Eigen::Vector3d(0.03, -0.02, 0.04);
+  // The source is the target seen from a moved sensor: T_target_source = T_true.
+  const Eigen::Isometry3f T_source_target = T_true.inverse().cast<float>();
+  std::vector<Eigen::Vector3f> source;
+  for (const Eigen::Vector3f& p : target) source.push_back(T_source_target * p);
+
+  IcpTarget built(target, 10, Eigen::Vector3f(2.f, 2.f, 2.f));
+  const IcpTarget icp_target = std::move(built);  // the kd-tree must survive a move
+  IcpParams params;
+  params.method = GetParam();
+  params.max_iterations = 200;
+  params.max_correspondence_m = 0.25;
+  const IcpResult result = icp_target.align(source, Pose::Identity(), params);
+
+  EXPECT_TRUE(result.converged);
+  const Pose error = T_true.inverse() * result.T_target_source;
+  EXPECT_LT(error.translation().norm(), 1e-3);
+  EXPECT_LT(rotationAngle(error), 0.05 * std::numbers::pi / 180.0);
+  EXPECT_GT(result.fitness, 0.99);
+  EXPECT_LT(result.rmse_m, 1e-3);
+}
+
+INSTANTIATE_TEST_SUITE_P(Methods, IcpRecovery, ::testing::Values(IcpMethod::PointToPoint, IcpMethod::PointToPlane),
+                         [](const ::testing::TestParamInfo<IcpMethod>& info) {
+                           return info.param == IcpMethod::PointToPoint ? "PointToPoint" : "PointToPlane";
+                         });
+
+TEST(Icp, TooFewCorrespondencesStopUnconverged) {
+  const IcpTarget target(cornerPoints(100, 1));
+  const std::vector<Eigen::Vector3f> far{{5.f, 5.f, 5.f}, {6.f, 5.f, 5.f}, {5.f, 6.f, 5.f}};
+  const IcpResult result = target.align(far);
+  EXPECT_FALSE(result.converged);
+  EXPECT_EQ(result.correspondences, 0u);
+  EXPECT_TRUE(result.T_target_source.isApprox(Pose::Identity()));
+  EXPECT_THROW(IcpTarget(std::vector<Eigen::Vector3f>{}), std::invalid_argument);
 }
 
 TEST(NearestDistances, DistanceToClosestReferencePoint) {

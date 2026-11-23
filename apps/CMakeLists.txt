@@ -1,4 +1,4 @@
-add_library(neuroslam_app_support STATIC app_support.cpp)
+add_library(neuroslam_app_support STATIC app_support.cpp resource_usage.cpp)
 target_include_directories(neuroslam_app_support PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(neuroslam_app_support PUBLIC neuroslam::io neuroslam::backend neuroslam::mapping neuroslam::eval)
 
@@ -19,7 +19,8 @@ target_link_libraries(neuroslam_vocab PRIVATE neuroslam::io neuroslam::features 
 neuroslam_copy_runtime_dlls(neuroslam_vocab)
 
 add_executable(neuroslam_bench neuroslam_bench.cpp)
-target_link_libraries(neuroslam_bench PRIVATE neuroslam::io neuroslam::features neuroslam::depth)
+target_link_libraries(neuroslam_bench PRIVATE neuroslam_app_support neuroslam::io neuroslam::features neuroslam::depth
+  neuroslam::eval)
 neuroslam_copy_runtime_dlls(neuroslam_bench)
 
 # The studio's run engine has no Qt, so it is always built and unit-tested.

@@ -155,6 +155,29 @@ PointCloud removeStatisticalOutliers(const PointCloud& cloud, int k, double std_
   return out;
 }
 
+PointCloud removeRadiusOutliers(const PointCloud& cloud, double radius_m, int min_neighbors) {
+  if (radius_m <= 0.0 || min_neighbors < 1) {
+    throw std::invalid_argument("removeRadiusOutliers: radius and min_neighbors must be positive");
+  }
+  if (cloud.empty()) return cloud;
+  const CloudAdaptor adaptor{cloud};
+  const KdTree tree(3, adaptor, nanoflann::KDTreeSingleIndexAdaptorParams(10));
+  nanoflann::SearchParameters params;
+  params.sorted = false;
+  const float sq_radius = static_cast<float>(radius_m * radius_m);  // L2_Simple works in squared distances
+  std::vector<nanoflann::ResultItem<std::uint32_t, float>> found;
+  PointCloud out;
+  out.reserve(cloud.size());
+  for (const ColoredPoint& p : cloud) {
+    const std::array<float, 3> query{p.x, p.y, p.z};
+    // The point itself is among the results.
+    if (tree.radiusSearch(query.data(), sq_radius, found, params) > static_cast<std::size_t>(min_neighbors)) {
+      out.push_back(p);
+    }
+  }
+  return out;
+}
+
 void writePly(std::ostream& out, const PointCloud& cloud) {
   out << "ply\nformat binary_little_endian 1.0\n"
       << "element vertex " << cloud.size() << '\n'

@@ -12,10 +12,31 @@ namespace neuroslam {
 namespace {
 
 constexpr int kPatch = 14;
-const cv::Scalar kMean(0.485, 0.456, 0.406);  // ImageNet, RGB order
+const cv::Scalar kMean(0.485, 0.456, 0.406);  // ImageNet, RGB order (both model families)
 const cv::Scalar kStd(0.229, 0.224, 0.225);
 
 }  // namespace
+
+const std::vector<DepthModelSpec>& depthModels() {
+  static const std::vector<DepthModelSpec> models{
+      {"da2-s", "depth_anything_v2_vits_indoor_dynamic.onnx", DepthOutput::MetricDepth, {}},
+      {"da2-s-fp16", "depth_anything_v2_vits_indoor_dynamic_fp16.onnx", DepthOutput::MetricDepth, {}},
+      {"da2-s-int8", "depth_anything_v2_vits_indoor_dynamic_int8.onnx", DepthOutput::MetricDepth, {}},
+      {"da2-b", "depth_anything_v2_vitb_indoor_dynamic.onnx", DepthOutput::MetricDepth, {}},
+      // MiDaS v2.1 small: the ONNX release is fixed at 256x256 and the image is
+      // resized to it without keeping the aspect ratio, as in MiDaS's run_onnx.py.
+      {"midas-s", "midas_v21_small.onnx", DepthOutput::RelativeInverseDepth, {256, 256}},
+  };
+  return models;
+}
+
+const DepthModelSpec& depthModel(std::string_view name) {
+  for (const DepthModelSpec& spec : depthModels())
+    if (spec.name == name) return spec;
+  std::string known;
+  for (const DepthModelSpec& spec : depthModels()) known += (known.empty() ? "" : ", ") + spec.name;
+  throw std::invalid_argument("unknown depth model '" + std::string(name) + "' (" + known + ")");
+}
 
 cv::Size depthNetworkInputSize(cv::Size image, int input_height) {
   if (input_height % kPatch != 0) throw std::invalid_argument("depth input height must be a multiple of 14");
@@ -25,9 +46,23 @@ cv::Size depthNetworkInputSize(cv::Size image, int input_height) {
 }
 
 NeuralDepth::NeuralDepth(const std::filesystem::path& model, Device device, cv::Size image_size, int input_height)
+    : NeuralDepth(model, DepthOutput::MetricDepth, {}, device, image_size, input_height) {}
+
+NeuralDepth::NeuralDepth(const std::filesystem::path& models_dir, const DepthModelSpec& spec, Device device,
+                         cv::Size image_size, int input_height)
+    : NeuralDepth(models_dir / spec.file, spec.output, spec.fixed_input, device, image_size, input_height) {}
+
+NeuralDepth::NeuralDepth(const std::filesystem::path& model, DepthOutput output, cv::Size fixed_input,
+                         Device device, cv::Size image_size, int input_height)
     : image_size_(image_size),
-      input_size_(depthNetworkInputSize(image_size, input_height)),
-      model_(model, device, {{"batch_size", 1}, {"height", input_size_.height}, {"width", input_size_.width}}) {}
+      input_size_(fixed_input.empty() ? depthNetworkInputSize(image_size, input_height) : fixed_input),
+      output_(output),
+      model_(model, device,
+             fixed_input.empty()
+                 ? OnnxModel::DimensionOverrides{{"batch_size", 1},
+                                                 {"height", input_size_.height},
+                                                 {"width", input_size_.width}}
+                 : OnnxModel::DimensionOverrides{}) {}
 
 cv::Mat NeuralDepth::predict(const cv::Mat& bgr) {
   if (bgr.size() != image_size_ || bgr.type() != CV_8UC3) {

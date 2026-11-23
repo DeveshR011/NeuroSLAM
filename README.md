@@ -1,8 +1,8 @@
 # NeuroSLAM
 
 Hybrid classical + learned visual SLAM in C++20.
-- **Inputs:** ORB or SuperPoint features, matched with a ratio test or LightGlue; Kinect or neural (Depth Anything V2) depth.
-- **SLAM:** keyframe PnP-RANSAC tracking, then a Ceres backend with local bundle adjustment, bag-of-words loop closure and pose-graph optimization.
+- **Inputs:** ORB or SuperPoint features, matched with a ratio test or LightGlue; Kinect or neural depth (Depth Anything V2-S or -B, FP32 / FP16 / INT8; MiDaS for comparison).
+- **SLAM:** keyframe PnP-RANSAC tracking, optionally refined (or replaced) by point-to-plane or point-to-point ICP on the depth, then a Ceres backend with local bundle adjustment, bag-of-words loop closure and pose-graph optimization.
 - **Runtime:** a threaded pipeline with bounded queues, fed by a webcam or a dataset replayed in real time.
 - **Perception Studio:** a Qt6 GUI with live camera, depth and match views, a 3D OpenGL map, telemetry, run controls, map export and session files.
 - **Output and evaluation:** coloured point-cloud maps, plus in-tree evaluation (ATE, RPE, depth error, per-stage latency).
@@ -69,19 +69,22 @@ src/core        camera model + back-projection, pose types, frames, timestamp as
 src/io          TUM RGB-D reader, TUM trajectory format
 src/inference   ONNX Runtime session wrapper (CPU / DirectML)
 src/features    ORB, SuperPoint (ONNX), matchers: ratio test (binary or float descriptors), LightGlue (ONNX)
-src/depth       Depth Anything V2 (ONNX)
-src/odometry    PnP-RANSAC pose estimation, keyframe-based RGB-D odometry
-src/mapping     point clouds from RGB-D, voxel grid, statistical outlier removal, PLY/PCD export
+src/depth       depth networks (ONNX): Depth Anything V2-S / -B (FP32, FP16, INT8), MiDaS v2.1 small
+src/odometry    PnP-RANSAC pose estimation, keyframe-based RGB-D odometry, ICP refinement or ICP-only tracking
+src/mapping     point clouds from RGB-D, voxel grid, statistical and radius outlier removal, ICP
+                (point-to-point, point-to-plane), PLY/PCD export
 src/eval        ATE (SE3 / Sim3), RPE, depth metrics
 src/backend     BoW vocabulary + loop detection, local bundle adjustment, pose graph (Ceres)
 src/runtime     threads, bounded queues, paced dataset replay, webcam source
 apps/           neuroslam_vo (sequential run + evaluate), neuroslam_run (threaded runtime),
-                neuroslam_vocab (train a vocabulary), neuroslam_bench (model latency CPU vs GPU)
+                neuroslam_vocab (train a vocabulary), neuroslam_bench (model latency and memory, CPU vs GPU,
+                FP32 / FP16 / INT8; depth-model accuracy with --depth-eval)
 apps/studio/    neuroslam_studio: Qt6 Perception Studio (GUI) and its Qt-free run engine
 config/         camera calibration files (OpenCV format)
 tests/          GoogleTest unit tests; model/dataset tests skip when files are absent
 scripts/        fetch_deps.ps1: ONNX Runtime + DirectML + models (pinned versions and hashes);
-                run_experiments.py + make_report.py: the Phase 7 experiment matrix and report
+                convert_models.py: FP16 and INT8 variants of SuperPoint and Depth Anything V2-S;
+                run_experiments.py + make_report.py: the experiment matrix (Phases 7-10) and report
 docs/           ARCHITECTURE.md, ROADMAP.md, EXPERIMENTS.md (multi-sequence results), figures/
 ```
 
@@ -91,7 +94,7 @@ Prerequisites: Visual Studio 2022 (or Build Tools) with the C++ workload, CMake 
 [vcpkg](https://github.com/microsoft/vcpkg), and a DirectX 12 GPU for the `dml` device (optional).
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\fetch_deps.ps1   # ONNX Runtime, DirectML, models (~170 MB)
+powershell -ExecutionPolicy Bypass -File scripts\fetch_deps.ps1   # ONNX Runtime, DirectML, models (~610 MB of models)
 $env:VCPKG_ROOT = "D:\vcpkg"                                       # wherever vcpkg is cloned
 cmake --preset msvc                                                # first run builds OpenCV etc. via vcpkg
 cmake --build --preset release
@@ -100,6 +103,15 @@ ctest --preset release
 
 Dependencies are release-only (`x64-windows-release` triplet), so build `Release` or
 `RelWithDebInfo`, not `Debug` (ADR-001).
+
+The FP16 and INT8 model variants are converted locally, with Python tools kept in their own virtual
+environment (the tests and the benchmark skip the variants that are missing):
+
+```powershell
+python -m venv --system-site-packages third_party\pytools
+third_party\pytools\Scripts\python -m pip install onnx==1.23.2 onnxruntime==1.32.0
+third_party\pytools\Scripts\python scripts\convert_models.py   # writes models\*_fp16.onnx and *_int8.onnx
+```
 
 The Perception Studio needs Qt 6.5+ (msvc2022_64, with the OpenGL module), for example from the
 Qt online installer. Point CMake at it once; without Qt everything else still builds:
@@ -124,7 +136,9 @@ $bin = "build\msvc\apps\Release"
 # Threaded runtime: dataset replayed at 30 FPS for 5 minutes, or a webcam
 & $bin\neuroslam_run.exe --source tum:data\rgbd_dataset_freiburg3_long_office_household --slam --pingpong --duration 300
 & $bin\neuroslam_run.exe --source camera:0 --calib config\webcam_640x480_approx.yaml --features superpoint --depth neural --duration 30
-& $bin\neuroslam_bench.exe data\rgbd_dataset_freiburg1_xyz
+& $bin\neuroslam_vo.exe data\rgbd_dataset_freiburg1_xyz --icp refine --out results\icp.txt   # PnP refined by ICP
+& $bin\neuroslam_bench.exe data\rgbd_dataset_freiburg1_xyz                                   # latency and memory
+& $bin\neuroslam_bench.exe data\rgbd_dataset_freiburg1_xyz --depth-eval results\depth.json   # depth models vs Kinect
 ```
 
 Perception Studio (GUI): pick a sequence or webcam, features, matcher, depth source and backend, then Start.
@@ -135,14 +149,21 @@ Perception Studio (GUI): pick a sequence or webcam, features, matcher, depth sou
 # scripted: run, save results, the map and a screenshot, then exit
 & build\msvc\apps\studio\Release\neuroslam_studio.exe --dataset data\rgbd_dataset_freiburg1_xyz --backend loops `
     --no-pacing --autorun --save-session results\run.json --export-map results\map.ply --screenshot results\run.png --quit-when-done
+# scripted webcam run: 30 s, then exit
+& build\msvc\apps\studio\Release\neuroslam_studio.exe --camera 0 --calib config\webcam_640x480_approx.yaml --duration 30 `
+    --drop-frames --autorun --save-session results\webcam.json --quit-when-done
 ```
 
-Multi-sequence experiments (Phases 7–9): `python scripts/run_experiments.py --rerun`, then `python scripts/make_report.py`
+Multi-sequence experiments (Phases 7–10): `python scripts/run_experiments.py --rerun`, then `python scripts/make_report.py`
 (writes `docs/EXPERIMENTS.md` and `docs/figures/`). The published metrics are committed in `results/phase7/`,
 so `make_report.py` also works on its own.
 
 `neuroslam_vo` options:
 - `--features orb|superpoint`, `--depth sensor|neural`, `--device cpu|dml`, `--models DIR`
+- `--depth-model NAME`: the depth network for `--depth neural`: `da2-s` (default), `da2-b`, `da2-s-fp16` or `da2-s-int8`.
+  Tracking needs metric depth, so the relative MiDaS model (`midas-s`) is only in `neuroslam_bench --depth-eval`.
+- `--icp off|refine|only` and `--icp-method plane|point`: refine each PnP pose by ICP of the frame's depth against its
+  keyframe's, or track by ICP alone from a constant-velocity guess (Phase 10).
 - `--matcher ratio|lightglue`: LightGlue needs SuperPoint features. `--backend-matcher ratio|lightglue`
   picks the backend's matcher separately (default: the same as `--matcher`).
 - `--max-features N`: keypoints per frame (default 1000). LightGlue's static session is pinned to N, so its cost
@@ -154,7 +175,8 @@ so `make_report.py` also works on its own.
 - `--frame-to-frame`: track against the previous frame instead of keyframes.
 - `--map FILE.ply|.pcd`: export the keyframe point-cloud map.
 - `--slam`: run the backend. Tune it with `--ba-window N` (0 turns BA off), `--no-loops` and `--vocab FILE`.
-- `--metrics FILE`: write every result as JSON. `--map-eval`: score the map against a reference built from ground-truth poses and Kinect depth.
+- `--metrics FILE`: write every result as JSON. `--map-eval`: score the map against a reference built from ground-truth poses and Kinect depth,
+  with statistical and with radius outlier removal.
 
 `neuroslam_run` takes the same options, plus:
 - `--source tum:DIR|camera:N` and `--calib FILE`
@@ -170,6 +192,8 @@ OpenCV calibration file. Trajectories are written in TUM format, so TUM's offici
 Fetched by `scripts/fetch_deps.ps1`, never committed:
 
 - Depth Anything V2 Small, metric indoor, ONNX export by [fabio-sim/Depth-Anything-ONNX](https://github.com/fabio-sim/Depth-Anything-ONNX), Apache-2.0.
+- Depth Anything V2 Base, metric indoor, from the same repository. The Base weights are licensed **CC-BY-NC-4.0 (non-commercial)**.
+- MiDaS v2.1 small (`model-small.onnx`) from [isl-org/MiDaS](https://github.com/isl-org/MiDaS) release v2_1, MIT.
 - SuperPoint, ONNX export by [fabio-sim/LightGlue-ONNX](https://github.com/fabio-sim/LightGlue-ONNX). The Magic Leap weights are licensed for **non-commercial research use only**.
 - LightGlue for SuperPoint (`superpoint_lightglue_fused_cpu.onnx`, release v1.0.0 of the same repository); the LightGlue weights are Apache-2.0.
 - ONNX Runtime (MIT) and DirectML redistributable (Microsoft), from nuget.org.

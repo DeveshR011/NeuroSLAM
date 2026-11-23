@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -10,9 +11,17 @@
 #include "core/pose.hpp"
 #include "features/features.hpp"
 #include "features/matcher.hpp"
+#include "mapping/registration.hpp"
 #include "odometry/pnp.hpp"
 
 namespace neuroslam {
+
+/// Geometric tracking with the depth images (OdometryParams::icp_mode).
+enum class IcpMode {
+  Off,     // PnP on feature matches only
+  Refine,  // PnP, then ICP of this frame's depth against the keyframe's, from the PnP pose
+  Only     // no feature matching: ICP from a constant-velocity guess
+};
 
 struct OdometryParams {
   float match_ratio = 0.8f;
@@ -40,6 +49,16 @@ struct OdometryParams {
   // For network depth, whose scale varies from frame to frame.
   double depth_scale_alignment = 0.0;
   int depth_scale_min_samples = 20;  // PnP inliers with valid depth in the current frame
+
+  // ICP against the keyframe. Both clouds are the depth image sampled every
+  // icp_stride pixels and voxel-downsampled to icp_voxel_m, in camera
+  // coordinates; the keyframe's is built once, with its normals.
+  IcpMode icp_mode = IcpMode::Off;
+  IcpParams icp;
+  int icp_stride = 4;
+  double icp_voxel_m = 0.02;
+  double icp_min_fitness = 0.3;       // fewer matched points: rejected (Refine) or lost (Only)
+  double icp_keyframe_fitness = 0.6;  // Only: a new keyframe below this (PnP uses keyframe_min_inliers)
 
   // Fill TrackResult::inlier_matches (for display; costs a copy per frame).
   bool record_matches = false;
@@ -83,6 +102,13 @@ struct TrackResult {
   // keyframe's stored depth already carries it.
   double depth_scale = 1.0;
 
+  // ICP against the keyframe, when OdometryParams::icp_mode ran it: the
+  // fraction of this frame's points with a match and their RMS distance
+  // (IcpResult). icp_accepted: the pose is ICP's (Refine keeps PnP's otherwise).
+  double icp_fitness = 0.0;
+  double icp_rmse_m = 0.0;
+  bool icp_accepted = false;
+
   // PnP inliers as (keyframe pixel, current pixel), if OdometryParams::record_matches.
   std::vector<std::pair<cv::Point2f, cv::Point2f>> inlier_matches;
 };
@@ -92,6 +118,7 @@ struct TrackResult {
 /// against those points. Tracking against a keyframe instead of the previous
 /// frame stops small per-frame errors from accumulating while the camera
 /// moves slowly. On failure the keyframe is kept and the next frame retries.
+/// OdometryParams::icp_mode adds or substitutes ICP on the depth images.
 class RgbdOdometry {
  public:
   /// `matcher` (not owned, must outlive the odometry) replaces the default
@@ -108,19 +135,27 @@ class RgbdOdometry {
     std::vector<cv::Point2f> points;  // keypoint positions, for the matcher
     cv::Mat depth;
     Pose T_world_cam;
+    std::shared_ptr<const IcpTarget> icp_target;  // null without ICP or without valid depth
   };
 
-  bool needsNewKeyframe(const Pose& T_kf_cur, int inliers) const;
+  bool needsNewKeyframe(const Pose& T_kf_cur, bool weak_match) const;
   Keyframe makeKeyframe(const RgbdFrame& frame, const Features& features, const Pose& T_world_cam,
                         double depth_scale) const;
   double appliedDepthScale() const;
+  std::vector<Eigen::Vector3f> icpPoints(const cv::Mat& depth, double depth_scale) const;
+  TrackResult trackIcpOnly(const RgbdFrame& frame, const Features& features, TrackResult result);
 
   CameraIntrinsics camera_;
   OdometryParams params_;
   FeatureMatcher* matcher_;
   std::optional<Keyframe> keyframe_;
   Pose last_pose_ = Pose::Identity();
+  Pose previous_pose_ = Pose::Identity();  // the pose before last_pose_, for IcpMode::Only
   double last_depth_scale_ = 1.0;  // last valid estimate, the fallback when aligning
+  // Undistorted normalized coordinates of the ICP sampling grid (row-major,
+  // every icp_stride pixels), computed for the first depth image's size.
+  mutable std::vector<cv::Point2f> icp_rays_;
+  mutable cv::Size icp_grid_image_size_;
 };
 
 }  // namespace neuroslam
