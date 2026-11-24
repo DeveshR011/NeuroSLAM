@@ -13,17 +13,17 @@ interface is introduced only when runtime polymorphism is actually needed
 
 ```mermaid
 graph LR
-    subgraph Built[Built - Phases 1-10]
+    subgraph Built[Built - Phases 1-11]
         core[core<br/>camera, pose, frame,<br/>timestamps, latency]
         io[io<br/>TUM reader, calibration files,<br/>trajectory files]
-        inference[inference<br/>ONNX Runtime CPU / DirectML]
-        features[features<br/>ORB, SuperPoint,<br/>ratio test, LightGlue]
+        inference[inference<br/>ONNX Runtime CPU / DirectML<br/>or CUDA build]
+        features[features<br/>ORB, SuperPoint, DISK,<br/>ratio test, LightGlue]
         depth[depth<br/>model registry: Depth Anything V2<br/>S / B, FP16, INT8; MiDaS]
         odometry[odometry<br/>PnP-RANSAC, ICP refine / only,<br/>keyframe RGB-D VO]
         mapping[mapping<br/>point clouds, voxel grid,<br/>outlier removal, ICP, PLY/PCD]
         eval[eval<br/>ATE, RPE, depth metrics]
         backend[backend<br/>BoW loop closure, local BA,<br/>pose graph - Ceres]
-        runtime[runtime<br/>threads, bounded queues,<br/>replay + webcam sources]
+        runtime[runtime<br/>threads, bounded queues,<br/>replay, webcam, video sources]
         apps[apps<br/>neuroslam_vo, neuroslam_run,<br/>neuroslam_vocab, neuroslam_bench]
         gui[apps/studio<br/>Qt6 Perception Studio]
     end
@@ -49,10 +49,10 @@ algorithm testable with in-memory data.
 
 | Spec layer | Module(s) | Phase |
 |---|---|---|
-| 1. Sensor input | `io` (datasets, calibration files), `runtime` (paced replay, webcam) | 1, 5 |
+| 1. Sensor input | `io` (datasets, calibration files), `runtime` (paced replay, webcam, video files) | 1, 5, 11 |
 | 2. Image processing | `io` (decode, depth scaling); undistortion is done on keypoints, not images | 1 |
 | 3A. Classical vision | `features` (ORB + Hamming matching) | 1 |
-| 3B. Neural vision | `inference`, `depth`, `features` (SuperPoint, LightGlue) | 3, 8 |
+| 3B. Neural vision | `inference`, `depth`, `features` (SuperPoint, DISK, LightGlue) | 3, 8, 11 |
 | 4. Visual odometry | `odometry` (keyframe-based PnP; ICP refinement or ICP alone) | 1, 2, 10 |
 | 5. 3D reconstruction | `mapping` (clouds, filters, ICP registration) | 2, 10 |
 | 6. SLAM backend | `backend` | 4 |
@@ -105,7 +105,7 @@ end of run: each frame = corrected pose of its reference keyframe · T_ref_cam (
 ```
 source ──► [capture queue: 2, drop oldest] ──► perception ──► [2, blocking] ──► tracking ──► [64, blocking] ──► keyframe
 (replay at 30 FPS     ▲ the only place a frame        (network depth,               (odometry)        never drops   (backend + map,
- or webcam)           │ is dropped; counted            features; GPU)                                              own thread)
+ webcam, video)       │ is dropped; counted            features; GPU)                                              own thread)
 ```
 
 Each stage is one thread and runs a caller-supplied function (ADR-014). If
@@ -294,15 +294,41 @@ queue block instead of drop, so a GUI run reproduces `neuroslam_vo` exactly.
 - **Outcome (Phase 10 experiments).** Refinement is worse on average: ORB odometry +21%, the full RGB-D system +18% (1.63 → 1.89 cm). Rotational drift rises on every sequence, while ICP matches 93–95% of the points, so its fit statistics do not reveal the error. It fixes SuperPoint's fr1/xyz scale (6.88 → 2.39 cm). ICP alone was never lost, at about twice ORB's error. `--icp` stays off by default.
 - **Note.** Products of poses drift off SO(3) by rounding, and `Isometry3d::inverse()` transposes the rotation as if they did not. The constant-velocity guess multiplies a pose by an inverse and a pose every frame, which roughly quadrupled that drift per frame until ICP-only tracking failed after about 25 frames on fr1/xyz. The tracker now projects those poses back onto SO(3), and a 60-frame test checks it.
 
+### ADR-021: CUDA as a second build of ONNX Runtime; DirectML stays the default
+- **Context.** The spec lists the CUDA execution provider. Microsoft ships ONNX Runtime with DirectML and with CUDA as separate packages, each with its own `onnxruntime.dll`, so one process can hold only one of them. The CUDA provider also needs NVIDIA's CUDA 12 runtime, cuBLAS, cuFFT and cuDNN 9 DLLs, 2.1 GB installed.
+- **Decision.**
+  - The CMake cache variable `NEUROSLAM_ORT` picks the package: `directml` (default) or `cuda`. The preset `msvc-cuda` builds the CUDA flavour into `build/msvc-cuda` from the same sources and vcpkg packages.
+  - `Device::Cuda` (`--device cuda`) exists in both builds. A session on a device the build lacks throws `Ort::Exception`, like a GPU that is missing at run time, so device-specific tests skip themselves. `gpuDevice()` is the build's GPU and the apps' default device.
+  - `fetch_deps.ps1 -Cuda` installs NVIDIA's DLLs from their PyPI wheels into `third_party/cuda-wheels` (pip only unpacks them; nothing runs Python later). Before the first CUDA session, `onnx_model.cpp` puts their four `bin` directories in front of the process's `PATH`, instead of copying 2 GB next to every executable.
+  - The CUDA provider runs with ONNX Runtime's defaults (GPU 0, exhaustive cuDNN convolution search, its memory arena).
+- **Why.** DirectML runs on any DirectX 12 GPU and needs 200 MB of downloads; CUDA runs on NVIDIA GPUs only and needs about 1.7 GB. A build option keeps one code path for both.
+- **Cost.** A second build directory and 2.3 GB of dependencies. The studio's device list offers CPU and DirectML only, so the studio is not part of the CUDA flavour.
+- **Outcome (Phase 11).**
+  - On the RTX 4050 Laptop, CUDA runs Depth Anything 1.7–2× faster than DirectML (V2-S 22.9 vs 38.7 ms p50).
+  - It runs FP16 Depth Anything in 14.9 ms, where DirectML takes 378 ms.
+  - SuperPoint is 1.7× slower on CUDA (16.4 vs 9.6 ms); DISK and LightGlue take about the same.
+  - The full RGB-only system tracks with the same accuracy on both (mean Sim(3) ATE 8.70 vs 8.62 cm).
+  - DirectML stays the default, because it runs on any DirectX 12 GPU.
+
+### ADR-022: Video files through Media Foundation; recording for replays
+- **Context.** The spec lists recorded video as an input. The vcpkg OpenCV build has no FFmpeg (`msmf` only), so OpenCV reads video files through Windows Media Foundation.
+- **Decision.**
+  - `VideoSource` reads a file like `CameraSource` reads the webcam: colour frames only, so tracking needs `--depth neural`. Frames are paced at the file's rate (or `--fps`), or unpaced with `--no-pacing`. Timestamps are frame / rate, or given.
+  - `openVideoWriter` writes H.264 MP4 through Media Foundation or Motion JPEG AVI through OpenCV's own encoder. `neuroslam_run --record FILE` writes every captured frame, before the capture queue can drop it.
+  - `--tum-timing DIR` gives a video recorded from TUM sequence DIR that sequence's timestamps, calibration and ground truth, so the video path is scored like the dataset.
+- **Why.** Media Foundation is already in the build for the webcam, and H.264 MP4 is what phones and cameras record. Recording a source makes a live session replayable.
+- **Cost.** Only the formats Media Foundation reads (on Windows 11: MP4 / H.264, AVI / MJPEG and others; HEVC needs a Store extension). Media Foundation decodes OpenCV's Motion JPEG 8–14 grey levels off, which a unit test documents.
+- **Outcome (Phase 11).** fr1/xyz recorded to a 30 MB H.264 MP4 tracks like the PNG sequence. With ORB, network depth and BA + loops in `neuroslam_run`, Sim(3) ATE is 2.50 cm from the video and 2.35 cm from the PNGs (SE(3): 12.81 and 12.69 cm, since network depth is off in scale).
+
 ## 5. Known limitations
 - No relocalization and no keyframe culling. A long tracking failure is unrecoverable, and memory grows with keyframes: about 0.1 MB each for ORB and 1.2 MB each for SuperPoint.
 - Camera intrinsics come from the TUM sequence name (`freiburg1/2/3`) or from an OpenCV calibration file (`--calib`). The bundled webcam file is an uncalibrated guess.
-- Live input is colour only (webcam + network depth). RGB-D cameras need their vendor SDK.
+- Live and video input are colour only (webcam or video file + network depth). RGB-D cameras need their vendor SDK.
 - Depth Anything V2 metric-indoor overestimates TUM depth by 1.2–1.6×: median per-frame scale 0.63–0.85 across four sequences at 518×392. RGB-only trajectories are too large by a similar factor, and the factor varies by 7–16% between keyframes without drifting. Aligning each keyframe's scale to the previous keyframe's (`--depth-align`, Phase 9) did not help on average. The backend cannot remove a global scale error (ROADMAP Phase 4), and RGB-only ATE is about 5× the RGB-D ATE (Phase 7). The larger V2-B model (`--depth-model da2-b`, Phase 10) reads 1.18–1.34× too far and lowers RGB-only ATE by 30%, at 1.8× the time.
 - SuperPoint + sensor depth odometry shows a trajectory scale of 0.86 (Sim(3)) on fr1/xyz, mostly from keypoints on depth edges. `--depth-edge 0.02` (`OdometryParams::depth_edge_threshold`, off by default) fixes that sequence (6.88 → 3.11 cm). Phase 7 showed that it does not generalize: it is neutral or slightly harmful on the other three sequences and makes no difference with the backend. ICP refinement (`--icp refine`, Phase 10) also fixes fr1/xyz (2.39 cm) but makes the other sequences worse.
 - ICP refinement and ICP-only tracking trust the Kinect depth more than the keypoints and drift more in rotation (Phase 10). They are options, off by default.
 - PnP rejects a refined pose without enough inliers in front of the camera (Phase 10). The guard was added after a webcam run accepted a pose 4×10¹² m away, and `countConsistentInliers` is unit-tested on synthetic poses; the camera was not reopened after the fix.
 - One depth factor (5000) is used for every TUM sequence. On fr2/xyz every Kinect-depth run has a Sim(3) scale of about 0.96, so that sensor appears to read about 3.5% too far; it is not corrected.
 - The loop-closure vocabularies are trained on fr1/xyz. They worked without wrong loops on three unseen TUM sequences, but no other environment has been tested.
-- ONNX Runtime packaging is Windows x64 only (DirectML).
+- ONNX Runtime packaging is Windows x64 only: DirectML, or CUDA as a second build (ADR-021).
 - Two thresholds count inliers in absolute terms and were set for the ratio test with 1000 keypoints: a new keyframe below 150 inliers, and a loop accepted at 50 or more. Fewer keypoints make more keyframes (324 of 792 frames at 256 keypoints), and LightGlue in the backend only accepted 3 wrong loops on fr3/office (ROADMAP Phase 8).

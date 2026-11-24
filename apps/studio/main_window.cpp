@@ -192,6 +192,7 @@ QWidget* MainWindow::buildControls() {
   features_combo_ = new QComboBox;
   features_combo_->addItem("ORB", "orb");
   features_combo_->addItem("SuperPoint", "superpoint");
+  features_combo_->addItem("DISK", "disk");
   matcher_combo_ = new QComboBox;
   matcher_combo_->addItem("Ratio test", "ratio");
   matcher_combo_->addItem("LightGlue", "lightglue");

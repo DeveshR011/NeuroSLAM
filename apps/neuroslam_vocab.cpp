@@ -1,11 +1,11 @@
 // neuroslam_vocab — trains the bag-of-words vocabulary used for loop closure.
 //
 //   neuroslam_vocab <tum_sequence_dir> --out FILE [options]
-//     --features NAME   orb | superpoint                 (default orb)
+//     --features NAME   orb | superpoint | disk          (default orb)
 //     --every N         use every N-th frame             (default 5)
 //     --branching K     tree branching factor            (default 10)
 //     --levels L        tree depth                       (default 4)
-//     --device NAME     cpu | dml, for SuperPoint        (default dml)
+//     --device NAME     cpu | dml | cuda, for SuperPoint, DISK (default: the build's GPU)
 //     --models DIR      ONNX model directory             (default models)
 //
 // Train on a different sequence than the ones you evaluate loop closure on.
@@ -23,6 +23,7 @@
 #include "backend/bow.hpp"
 #include "core/latency.hpp"
 #include "features/orb.hpp"
+#include "features/disk.hpp"
 #include "features/superpoint.hpp"
 #include "io/tum_dataset.hpp"
 
@@ -38,7 +39,7 @@ struct Options {
   fs::path out;
   fs::path models = "models";
   std::string features = "orb";
-  Device device = Device::DirectML;
+  Device device = gpuDevice();
   int every = 5;
   VocabularyParams vocab;
 };
@@ -63,7 +64,8 @@ Options parseArgs(int argc, char** argv) {
     else throw std::invalid_argument("unknown option " + arg);
   }
   if (o.out.empty()) throw std::invalid_argument("--out is required");
-  if (o.features != "orb" && o.features != "superpoint") throw std::invalid_argument("--features: orb | superpoint");
+  if (o.features != "orb" && o.features != "superpoint" && o.features != "disk")
+    throw std::invalid_argument("--features: orb | superpoint | disk");
   if (o.every < 1) throw std::invalid_argument("--every must be >= 1");
   return o;
 }
@@ -73,15 +75,19 @@ int run(const Options& opt) {
   const cv::Size image_size = loadFrame(sequence, 0).color.size();
   std::optional<OrbExtractor> orb;
   std::optional<SuperPointExtractor> superpoint;
+  std::optional<DiskExtractor> disk;
   if (opt.features == "orb") orb.emplace(kMaxFeatures);
-  else superpoint.emplace(opt.models / "superpoint.onnx", opt.device, image_size, kMaxFeatures);
+  else if (opt.features == "superpoint")
+    superpoint.emplace(opt.models / "superpoint.onnx", opt.device, image_size, kMaxFeatures);
+  else disk.emplace(opt.models / "disk.onnx", opt.device, image_size, kMaxFeatures);
 
   const Stopwatch extract_timer;
   std::vector<cv::Mat> descriptors;
   std::size_t total = 0;
   for (std::size_t i = 0; i < sequence.frames.size(); i += static_cast<std::size_t>(opt.every)) {
     const RgbdFrame frame = loadFrame(sequence, i);
-    const Features f = orb ? orb->extract(frame.gray) : superpoint->extract(frame.gray);
+    const Features f =
+        orb ? orb->extract(frame.gray) : superpoint ? superpoint->extract(frame.gray) : disk->extract(frame.color);
     total += static_cast<std::size_t>(f.descriptors.rows);
     descriptors.push_back(f.descriptors);
   }
@@ -107,7 +113,7 @@ int main(int argc, char** argv) {
     return run(parseArgs(argc, argv));
   } catch (const std::invalid_argument& e) {
     std::cerr << "error: " << e.what() << "\nusage: neuroslam_vocab <tum_sequence_dir> --out FILE"
-              << " [--features orb|superpoint] [--every N] [--branching K] [--levels L] [--device cpu|dml]"
+              << " [--features orb|superpoint|disk] [--every N] [--branching K] [--levels L] [--device cpu|dml|cuda]"
               << " [--models DIR]\n";
     return 2;
   } catch (const std::exception& e) {

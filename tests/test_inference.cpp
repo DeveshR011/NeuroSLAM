@@ -15,6 +15,7 @@
 
 #include "depth/neural_depth.hpp"
 #include "eval/depth_metrics.hpp"
+#include "features/disk.hpp"
 #include "features/matcher.hpp"
 #include "features/superpoint.hpp"
 #include "inference/onnx_model.hpp"
@@ -285,4 +286,114 @@ TEST(LightGlue, RejectsOtherModelsAndBinaryDescriptors) {
   const cv::Mat orb = cv::Mat::zeros(10, 32, CV_8U);
   EXPECT_THROW(lightglue.match({points, orb}, {points, orb}), std::invalid_argument);
   EXPECT_TRUE(lightglue.match({{}, cv::Mat()}, {points, cv::Mat::zeros(10, 256, CV_32F)}).empty());
+}
+
+namespace {
+
+const std::filesystem::path kDisk = kModels / "disk.onnx";
+
+/// DISK features of the first fr1/xyz colour image and of a copy shifted by `shift` pixels.
+std::pair<Features, Features> diskShiftedPair(DiskExtractor& disk, cv::Point2f shift) {
+  const RgbdFrame frame = firstTumFrame();
+  cv::Mat shifted;
+  cv::warpAffine(frame.color, shifted, cv::Matx23d(1, 0, shift.x, 0, 1, shift.y), frame.color.size());
+  return {disk.extract(frame.color), disk.extract(shifted)};
+}
+
+}  // namespace
+
+TEST(Disk, ExtractsBoundedUnitNormDescriptors) {
+  SKIP_IF_MISSING(kDisk);
+  SKIP_IF_MISSING(kSequence);
+  const RgbdFrame frame = firstTumFrame();
+  DiskExtractor disk(kDisk, Device::Cpu, frame.color.size(), 500);
+  const Features f = disk.extract(frame.color);
+
+  EXPECT_EQ(f.keypoints.size(), 500u);
+  EXPECT_EQ(f.descriptors.rows, 500);
+  EXPECT_EQ(f.descriptors.cols, 128);
+  EXPECT_EQ(f.descriptors.type(), CV_32F);
+  for (int i = 0; i < f.descriptors.rows; i += 50) EXPECT_NEAR(cv::norm(f.descriptors.row(i)), 1.0, 1e-3);
+  for (const auto& kp : f.keypoints) {
+    EXPECT_GE(kp.pt.x, 0.f);
+    EXPECT_LT(kp.pt.x, 640.f);
+    EXPECT_GE(kp.pt.y, 0.f);
+    EXPECT_LT(kp.pt.y, 480.f);
+  }
+  EXPECT_GE(f.keypoints.front().response, f.keypoints.back().response);
+  EXPECT_THROW(disk.extract(frame.gray), std::invalid_argument);  // needs colour
+}
+
+TEST(Disk, RatioTestMatchesAShiftedImageCorrectly) {
+  SKIP_IF_MISSING(kDisk);
+  SKIP_IF_MISSING(kSequence);
+  const cv::Point2f shift(12.f, -7.f);
+  DiskExtractor disk(kDisk, Device::Cpu, {640, 480});
+  const auto [a, b] = diskShiftedPair(disk, shift);
+  const auto pa = keypointPositions(a.keypoints), pb = keypointPositions(b.keypoints);
+  const auto matches = RatioTestMatcher().match({pa, a.descriptors}, {pb, b.descriptors});
+  std::size_t correct = 0;
+  for (const auto& m : matches) correct += cv::norm(pb[m.trainIdx] - (pa[m.queryIdx] + shift)) < 4.0;
+  const double precision = static_cast<double>(correct) / static_cast<double>(matches.size());
+  std::cout << "DISK " << a.keypoints.size() << " keypoints, ratio test " << matches.size() << " matches, precision "
+            << precision << "; inference " << disk.lastTiming().inference_ms << " ms\n";
+  EXPECT_GT(matches.size(), 400u);
+  EXPECT_GT(precision, 0.95);
+}
+
+TEST(Disk, DirectMLFindsTheSameKeypointsAsCpu) {
+  SKIP_IF_MISSING(kDisk);
+  SKIP_IF_MISSING(kSequence);
+  const RgbdFrame frame = firstTumFrame();
+  std::optional<DiskExtractor> gpu;
+  try {
+    gpu.emplace(kDisk, Device::DirectML, frame.color.size());
+  } catch (const Ort::Exception& e) {
+    GTEST_SKIP() << "DirectML unavailable: " << e.what();
+  }
+  DiskExtractor cpu(kDisk, Device::Cpu, frame.color.size());
+  const Features a = cpu.extract(frame.color), b = gpu->extract(frame.color);
+  std::set<std::pair<int, int>> in_cpu;
+  for (const auto& kp : a.keypoints) in_cpu.emplace(cvRound(kp.pt.x), cvRound(kp.pt.y));
+  std::size_t shared = 0;
+  for (const auto& kp : b.keypoints) shared += in_cpu.count({cvRound(kp.pt.x), cvRound(kp.pt.y)});
+  EXPECT_GT(static_cast<double>(shared), 0.95 * static_cast<double>(a.keypoints.size()));
+}
+
+TEST(OnnxModel, EachBuildHasTheCpuAndOneGpuFlavour) {
+  EXPECT_EQ(parseDevice("cuda"), Device::Cuda);
+  EXPECT_STREQ(deviceName(Device::Cuda), "cuda");
+  EXPECT_TRUE(deviceInBuild(Device::Cpu));
+  EXPECT_TRUE(deviceInBuild(gpuDevice()));
+  EXPECT_NE(deviceInBuild(Device::DirectML), deviceInBuild(Device::Cuda));
+  SKIP_IF_MISSING(kSuperPoint);
+  const Device missing = gpuDevice() == Device::Cuda ? Device::DirectML : Device::Cuda;
+  EXPECT_THROW(OnnxModel(kSuperPoint, missing), Ort::Exception);
+}
+
+TEST(Cuda, DepthAndKeypointsMatchCpu) {
+  if (!deviceInBuild(Device::Cuda)) GTEST_SKIP() << "not a CUDA build (preset msvc-cuda)";
+  SKIP_IF_MISSING(kDepthModel);
+  SKIP_IF_MISSING(kSuperPoint);
+  SKIP_IF_MISSING(kSequence);
+  const RgbdFrame frame = firstTumFrame();
+  std::optional<NeuralDepth> gpu_depth;
+  std::optional<SuperPointExtractor> gpu_superpoint;
+  try {
+    gpu_depth.emplace(kDepthModel, Device::Cuda, frame.color.size());
+    gpu_superpoint.emplace(kSuperPoint, Device::Cuda, frame.gray.size());
+  } catch (const Ort::Exception& e) {
+    GTEST_SKIP() << "CUDA unavailable: " << e.what();
+  }
+  NeuralDepth cpu_depth(kDepthModel, Device::Cpu, frame.color.size());
+  const cv::Mat a = cpu_depth.predict(frame.color), b = gpu_depth->predict(frame.color);
+  EXPECT_LT(cv::norm(a, b, cv::NORM_L1) / static_cast<double>(a.total()), 0.01);  // < 1 cm mean difference
+
+  SuperPointExtractor cpu_superpoint(kSuperPoint, Device::Cpu, frame.gray.size());
+  const Features fa = cpu_superpoint.extract(frame.gray), fb = gpu_superpoint->extract(frame.gray);
+  std::set<std::pair<int, int>> in_cpu;
+  for (const auto& kp : fa.keypoints) in_cpu.emplace(cvRound(kp.pt.x), cvRound(kp.pt.y));
+  std::size_t shared = 0;
+  for (const auto& kp : fb.keypoints) shared += in_cpu.count({cvRound(kp.pt.x), cvRound(kp.pt.y)});
+  EXPECT_GT(static_cast<double>(shared), 0.95 * static_cast<double>(fa.keypoints.size()));
 }

@@ -7,7 +7,8 @@ an interrupted run can be resumed; the repository ships the published metrics,
 so pass --rerun to measure again. Then runs neuroslam_bench: Experiment 3
 (CPU vs DirectML inference; LightGlue in bench_lightglue.log), Experiment 3b
 (FP32 / FP16 / INT8 latency and memory, bench_precision.log), Experiment 3c
-(CPU threads per operator, bench_threads.log) and, per sequence,
+(CPU threads per operator, bench_threads.log), Experiment 3d (DirectML vs
+CUDA, bench_gpu.log; needs the CUDA build, --cuda-bin) and, per sequence,
 Experiment 2c (depth-model accuracy, <sequence>/depth_eval*.json).
 
     python scripts/run_experiments.py [--rerun] [--only fr1_xyz,fr2_xyz] [--configs odo_orb,...]
@@ -31,6 +32,7 @@ SEQUENCES = {
 }
 
 SP = ["--features", "superpoint"]
+DISK = ["--features", "disk"]  # Phase 11: DISK keypoints and 128-d descriptors (ratio test)
 ORB = ["--features", "orb"]
 LG = ["--matcher", "lightglue"]  # Phase 8: LightGlue instead of the ratio test
 CAP512 = ["--max-features", "512"]  # Phase 8: half the keypoints (LightGlue's static size follows)
@@ -45,6 +47,7 @@ ICP_ONLY = ["--icp", "only"]  # ... or ICP alone, from a constant-velocity guess
 POINT = ["--icp-method", "point"]  # point-to-point instead of point-to-plane
 NET_B = NET + ["--depth-model", "da2-b"]  # Phase 10: Depth Anything V2 ViT-B instead of ViT-S
 NET_FP16 = NET + ["--depth-model", "da2-s-fp16"]  # ... ViT-S converted to FP16
+CUDA = ["--device", "cuda"]  # Phase 11: the CUDA build (--cuda-bin) instead of DirectML
 
 # name -> neuroslam_vo options. Kinect-depth runs first (faster), then network depth.
 CONFIGS = {
@@ -96,6 +99,12 @@ CONFIGS = {
     "odo_sp_net_b": SP + NET_B,
     "slam_sp_net_b": SP + NET_B + SLAM + ["--map-eval"],
     "odo_sp_net_fp16": SP + NET_FP16,
+    # Phase 11 (Experiment 1d): DISK features, against odo_orb / odo_sp, slam_sp and slam_sp_net.
+    "odo_disk": DISK,
+    "slam_disk": DISK + SLAM,
+    "slam_disk_net": DISK + NET + SLAM + ["--map-eval"],
+    # Phase 11 (Experiment 3d): the full RGB-only system on CUDA, against slam_sp_net on DirectML.
+    "slam_sp_net_cuda": SP + NET + SLAM + CUDA + ["--map-eval"],
 }
 
 # Experiment 2c: depth models scored per sequence against the Kinect (neuroslam_bench --depth-eval).
@@ -112,6 +121,9 @@ PRECISION_MODELS = ["superpoint", "superpoint-fp16", "superpoint-int8", "depth-v
 # Experiment 3c: ONNX Runtime's CPU threads per operator; 0 is its default (one per physical core).
 THREAD_COUNTS = [1, 2, 4, 8, 16, 0]
 
+# Experiment 3d: DirectML (--bin) against CUDA (--cuda-bin), one bench process per model and device.
+GPU_MODELS = ["superpoint", "superpoint-fp16", "disk", "lightglue", "depth-v2-s", "depth-v2-s-fp16", "depth-v2-b"]
+
 
 def run(cmd, log_path):
     start = time.time()
@@ -125,6 +137,8 @@ def run(cmd, log_path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--bin", default=ROOT / "build/msvc/apps/Release", type=Path)
+    parser.add_argument("--cuda-bin", default=ROOT / "build/msvc-cuda/apps/Release", type=Path,
+                        help="the CUDA build (preset msvc-cuda), for the *_cuda runs and bench_gpu.log")
     parser.add_argument("--data", default=ROOT / "data", type=Path)
     parser.add_argument("--out", default=ROOT / "results/phase7", type=Path)
     parser.add_argument("--only", help="comma-separated sequence keys")
@@ -135,7 +149,6 @@ def main():
 
     sequences = args.only.split(",") if args.only else list(SEQUENCES)
     configs = args.configs.split(",") if args.configs else list(CONFIGS)
-    vo = args.bin / "neuroslam_vo.exe"
     failures = 0
     # Kinect-depth configurations on all sequences first, then network depth.
     order = [c for c in configs if "net" not in c] + [c for c in configs if "net" in c]
@@ -145,6 +158,10 @@ def main():
             out_dir.mkdir(parents=True, exist_ok=True)
             metrics = out_dir / f"{config}.json"
             if metrics.exists() and not args.rerun:
+                continue
+            vo = (args.cuda_bin if CUDA[1] in CONFIGS[config] else args.bin) / "neuroslam_vo.exe"
+            if not vo.exists():
+                print(f"{key:11s} {config:14s} skipped: no {vo}", flush=True)
                 continue
             cmd = [vo, args.data / SEQUENCES[key], *CONFIGS[config], "--out", out_dir / f"{config}.txt",
                    "--metrics", metrics]
@@ -195,6 +212,23 @@ def main():
                     log.write(part.read_text(encoding="utf-8"))
                     part.unlink()
             print(f"bench_threads.log ({len(parts)} processes) done", flush=True)
+
+        gpu_log = args.out / "bench_gpu.log"
+        cuda_bench = args.cuda_bin / "neuroslam_bench.exe"
+        if cuda_bench.exists() and (not gpu_log.exists() or args.rerun):
+            parts = []
+            for model in GPU_MODELS:
+                for device, binary in [("dml", bench), ("cuda", cuda_bench)]:
+                    part = args.out / f"bench_gpu_{model}_{device}.part"
+                    code, _ = run([binary, args.data / SEQUENCES["fr1_desk"], "--only", model, "--devices", device],
+                                  part)
+                    failures += code != 0
+                    parts.append(part)
+            with open(gpu_log, "w", encoding="utf-8") as log:
+                for part in parts:
+                    log.write(part.read_text(encoding="utf-8"))
+                    part.unlink()
+            print(f"bench_gpu.log ({len(parts)} processes) done", flush=True)
 
     # Phase 7 inference benchmark, and LightGlue's (Phase 8) in its own log.
     benches = [("bench.log", ["--only", "superpoint,depth-v2-s"]),

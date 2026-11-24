@@ -35,7 +35,7 @@ struct SessionConfig {
   std::filesystem::path dataset;     // TUM sequence directory
   int camera_index = 0;
   std::filesystem::path calibration;  // OpenCV YAML, required for the webcam
-  std::string features = "orb";      // orb | superpoint
+  std::string features = "orb";      // orb | superpoint | disk
   std::string matcher = "ratio";     // ratio | lightglue (SuperPoint only), for tracking and the backend
   std::string depth = "sensor";      // sensor | neural (the webcam needs neural)
   std::string depth_model = "da2-s";  // neural depth: a metric model of depthModels()

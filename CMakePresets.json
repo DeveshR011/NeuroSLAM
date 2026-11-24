@@ -14,16 +14,29 @@
         "VCPKG_INSTALLED_DIR": "${sourceDir}/vcpkg_installed",
         "CMAKE_CONFIGURATION_TYPES": "Release;RelWithDebInfo"
       }
+    },
+    {
+      "name": "msvc-cuda",
+      "inherits": "msvc",
+      "displayName": "MSVC x64, ONNX Runtime with CUDA (fetch_deps.ps1 -Cuda)",
+      "cacheVariables": { "NEUROSLAM_ORT": "cuda" }
     }
   ],
   "buildPresets": [
     { "name": "release", "configurePreset": "msvc", "configuration": "Release" },
-    { "name": "relwithdebinfo", "configurePreset": "msvc", "configuration": "RelWithDebInfo" }
+    { "name": "relwithdebinfo", "configurePreset": "msvc", "configuration": "RelWithDebInfo" },
+    { "name": "release-cuda", "configurePreset": "msvc-cuda", "configuration": "Release" }
   ],
   "testPresets": [
     {
       "name": "release",
       "configurePreset": "msvc",
+      "configuration": "Release",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "release-cuda",
+      "configurePreset": "msvc-cuda",
       "configuration": "Release",
       "output": { "outputOnFailure": true }
     }

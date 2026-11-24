@@ -1,19 +1,24 @@
 // neuroslam_run — the concurrent runtime: capture, perception, tracking and the
-// SLAM backend on separate threads with bounded queues, fed by a live camera or
-// by a dataset replayed in real time.
+// SLAM backend on separate threads with bounded queues, fed by a live camera, a
+// video file or a dataset replayed in real time.
 //
-//   neuroslam_run --source tum:DIR | camera:N [options]
-//     --calib FILE       OpenCV calibration file (required for camera:N)
-//     --fps F            replay / requested camera rate          (default 30)
-//     --duration S       stop after S seconds; 0 = one pass (tum) (default 0; camera 30)
+//   neuroslam_run --source tum:DIR | camera:N | video:FILE [options]
+//     --calib FILE       OpenCV calibration file (required for camera:N and video:FILE;
+//                        its image size must match the frames)
+//     --tum-timing DIR   for video:FILE recorded from TUM sequence DIR (with --record): frame
+//                        timestamps from DIR, calibration and accuracy against its ground truth
+//     --record FILE      also write the source's colour frames to FILE (.mp4 H.264, .avi Motion
+//                        JPEG) at the source rate; a webcam's file plays at the requested rate
+//     --fps F            replay / requested camera / video rate  (default 30; video: its own)
+//     --duration S       stop after S seconds; 0 = one pass (tum, video) (default 0; camera 30)
 //     --pingpong         replay forward, backward, ... (needs --duration)
-//     --no-pacing        replay as fast as frames load
-//     --features NAME    orb | superpoint                         (default orb)
+//     --no-pacing        replay (dataset or video) as fast as frames load
+//     --features NAME    orb | superpoint | disk                  (default orb)
 //     --matcher NAME     ratio | lightglue (SuperPoint only)      (default ratio)
 //     --backend-matcher NAME  for the backend's keyframe pairs    (default: --matcher)
 //     --max-features N   keypoints per frame; LightGlue's static size (default 1000)
-//     --depth NAME       sensor | neural; camera input needs neural (default sensor)
-//     --device NAME      cpu | dml                                (default dml)
+//     --depth NAME       sensor | neural; camera and video need neural (default sensor)
+//     --device NAME      cpu | dml | cuda (CUDA build)           (default: the build's GPU)
 //     --models DIR       ONNX models and vocabularies             (default models)
 //     --depth-model NAME da2-s | da2-b | da2-s-fp16 | da2-s-int8 (default da2-s)
 //     --depth-height N   depth network input height              (default 392)
@@ -44,6 +49,7 @@
 #include "backend/slam_backend.hpp"
 #include "depth/neural_depth.hpp"
 #include "features/matcher.hpp"
+#include "features/disk.hpp"
 #include "features/orb.hpp"
 #include "features/superpoint.hpp"
 #include "io/calibration.hpp"
@@ -70,7 +76,9 @@ constexpr double kMapVoxelM = 0.01;
 struct Options {
   std::string source;
   fs::path calibration;
-  double fps = 30.0;
+  fs::path tum_timing;
+  fs::path record;
+  double fps = 0.0;  // 0 = default: 30, or a video's own rate
   double duration_s = -1.0;  // unset
   bool pingpong = false;
   bool pacing = true;
@@ -79,7 +87,7 @@ struct Options {
   std::string backend_matcher;  // empty = matcher
   int max_features = 1000;
   std::string depth = "sensor";
-  Device device = Device::DirectML;
+  Device device = gpuDevice();
   fs::path models = "models";
   std::string depth_model = "da2-s";
   int depth_height = 392;
@@ -106,6 +114,8 @@ Options parseArgs(int argc, char** argv) {
     };
     if (arg == "--source") o.source = value();
     else if (arg == "--calib") o.calibration = value();
+    else if (arg == "--tum-timing") o.tum_timing = value();
+    else if (arg == "--record") o.record = value();
     else if (arg == "--fps") o.fps = std::stod(value());
     else if (arg == "--duration") o.duration_s = std::stod(value());
     else if (arg == "--pingpong") o.pingpong = true;
@@ -133,10 +143,15 @@ Options parseArgs(int argc, char** argv) {
     else if (arg == "--map") o.map = value();
     else throw std::invalid_argument("unknown option " + arg);
   }
-  if (o.source.rfind("tum:", 0) != 0 && o.source.rfind("camera:", 0) != 0) {
-    throw std::invalid_argument("--source tum:DIR | camera:N");
+  if (o.source.rfind("tum:", 0) != 0 && o.source.rfind("camera:", 0) != 0 && o.source.rfind("video:", 0) != 0) {
+    throw std::invalid_argument("--source tum:DIR | camera:N | video:FILE");
   }
-  if (o.features != "orb" && o.features != "superpoint") throw std::invalid_argument("--features: orb | superpoint");
+  if (!o.tum_timing.empty() && o.source.rfind("video:", 0) != 0) {
+    throw std::invalid_argument("--tum-timing is for video:FILE sources");
+  }
+  if (o.fps < 0.0) throw std::invalid_argument("--fps must be positive");
+  if (o.features != "orb" && o.features != "superpoint" && o.features != "disk")
+    throw std::invalid_argument("--features: orb | superpoint | disk");
   if (o.depth != "sensor" && o.depth != "neural") throw std::invalid_argument("--depth: sensor | neural");
   if (o.max_features < 1) throw std::invalid_argument("--max-features must be positive");
   if (o.depth_align < 0.0 || o.depth_align > 1.0) throw std::invalid_argument("--depth-align: 0..1");
@@ -164,43 +179,94 @@ Options parseArgs(int argc, char** argv) {
 
 int run(const Options& opt) {
   // Source and camera model.
-  const bool live = opt.source.rfind("camera:", 0) == 0;
+  const bool from_camera = opt.source.rfind("camera:", 0) == 0;
+  const bool from_video = opt.source.rfind("video:", 0) == 0;
   std::optional<TumReplaySource> replay;
   std::optional<CameraSource> camera_source;
+  std::optional<VideoSource> video_source;
   std::function<std::optional<RgbdFrame>()> capture;
   CameraIntrinsics camera;
   cv::Size image_size;
-  fs::path sequence_dir;
-  if (live) {
+  fs::path sequence_dir;  // the TUM sequence whose ground truth applies, if any
+  double source_fps = opt.fps > 0.0 ? opt.fps : 30.0;
+  if ((from_camera || from_video) && opt.depth != "neural") {
+    throw std::invalid_argument("camera and video input have no depth: use --depth neural");
+  }
+  if (from_camera) {
     if (opt.calibration.empty()) throw std::invalid_argument("camera input needs --calib");
-    if (opt.depth != "neural") throw std::invalid_argument("camera input has no depth: use --depth neural");
     const CameraCalibration calib = loadCameraCalibration(opt.calibration);
     camera = calib.intrinsics;
     image_size = calib.image_size;
     CameraOptions co;
     co.index = std::stoi(opt.source.substr(7));
     co.size = image_size;
-    co.fps = opt.fps;
+    co.fps = source_fps;
     co.duration_s = opt.duration_s < 0 ? 30.0 : opt.duration_s;
     camera_source.emplace(co);
     std::printf("Source    camera %d, %dx%d, driver reports %.1f FPS, %.0f s\n", co.index, image_size.width,
                 image_size.height, camera_source->reportedFps(), co.duration_s);
     capture = [&] { return camera_source->next(); };
+  } else if (from_video) {
+    if (opt.calibration.empty() && opt.tum_timing.empty()) {
+      throw std::invalid_argument("video input needs --calib (or --tum-timing)");
+    }
+    const fs::path file = opt.source.substr(6);
+    VideoOptions vo;
+    vo.fps = opt.fps;  // 0 = the file's rate
+    vo.realtime = opt.pacing;
+    vo.duration_s = opt.duration_s < 0 ? 0.0 : opt.duration_s;
+    if (!opt.tum_timing.empty()) {
+      const TumSequence sequence = openTumSequence(opt.tum_timing);
+      for (const auto& entry : sequence.frames) vo.timestamps.push_back(entry.timestamp);
+      camera = sequence.camera;
+      sequence_dir = opt.tum_timing;
+    }
+    video_source.emplace(file, std::move(vo));
+    image_size = video_source->frameSize();
+    source_fps = video_source->fps();
+    if (!opt.calibration.empty()) {
+      const CameraCalibration calib = loadCameraCalibration(opt.calibration);
+      if (calib.image_size != image_size) {
+        throw std::invalid_argument("the video is " + std::to_string(image_size.width) + "x" +
+                                    std::to_string(image_size.height) + ", the calibration is for " +
+                                    std::to_string(calib.image_size.width) + "x" +
+                                    std::to_string(calib.image_size.height));
+      }
+      camera = calib.intrinsics;
+    }
+    std::printf("Source    video %s, %dx%d, %.2f FPS (%.0f frames reported), %s%s\n",
+                file.filename().string().c_str(), image_size.width, image_size.height, source_fps,
+                video_source->reportedFrameCount(), opt.pacing ? "paced" : "unpaced",
+                sequence_dir.empty() ? "" : (", timestamps of " + sequence_dir.filename().string()).c_str());
+    capture = [&] { return video_source->next(); };
   } else {
     sequence_dir = opt.source.substr(4);
     TumSequence sequence = openTumSequence(sequence_dir);
     camera = opt.calibration.empty() ? sequence.camera : loadCameraCalibration(opt.calibration).intrinsics;
     image_size = loadFrame(sequence, 0).color.size();
     ReplayOptions ro;
-    ro.fps = opt.fps;
+    ro.fps = source_fps;
     ro.realtime = opt.pacing;
     ro.pingpong = opt.pingpong;
     ro.duration_s = opt.duration_s < 0 ? 0.0 : opt.duration_s;
     std::printf("Source    %s (%zu frames), %s at %.0f FPS%s, %s\n", sequence_dir.filename().string().c_str(),
-                sequence.frames.size(), opt.pacing ? "paced" : "unpaced", opt.fps, opt.pingpong ? ", pingpong" : "",
+                sequence.frames.size(), opt.pacing ? "paced" : "unpaced", source_fps, opt.pingpong ? ", pingpong" : "",
                 ro.duration_s > 0 ? (std::to_string(static_cast<int>(ro.duration_s)) + " s").c_str() : "one pass");
     replay.emplace(std::move(sequence), ro);
     capture = [&] { return replay->next(); };
+  }
+  if (opt.pingpong && !replay) throw std::invalid_argument("--pingpong replays TUM sequences only");
+  // Recording happens on the capture thread, before the capture queue, so the
+  // file holds every captured frame, dropped or not.
+  cv::VideoWriter recorder;
+  if (!opt.record.empty()) {
+    recorder = openVideoWriter(opt.record, source_fps, image_size);
+    capture = [&recorder, source = std::move(capture)] {
+      std::optional<RgbdFrame> frame = source();
+      if (frame) recorder.write(frame->color);
+      return frame;
+    };
+    std::printf("Recording %s at %.2f FPS\n", opt.record.string().c_str(), source_fps);
   }
   std::printf("Config    features=%s max-features=%d matcher=%s depth=%s device=%s depth-align=%.2f icp=%s/%s "
               "backend=%s capture-queue=%zu\n",
@@ -211,9 +277,12 @@ int run(const Options& opt) {
   // Perception (one thread): optional depth network, then features.
   std::optional<OrbExtractor> orb;
   std::optional<SuperPointExtractor> superpoint;
+  std::optional<DiskExtractor> disk;
   std::optional<NeuralDepth> depth_net;
   if (opt.features == "orb") orb.emplace(opt.max_features);
-  else superpoint.emplace(opt.models / "superpoint.onnx", opt.device, image_size, opt.max_features);
+  else if (opt.features == "superpoint")
+    superpoint.emplace(opt.models / "superpoint.onnx", opt.device, image_size, opt.max_features);
+  else disk.emplace(opt.models / "disk.onnx", opt.device, image_size, opt.max_features);
   if (opt.depth == "neural") {
     depth_net.emplace(opt.models, depthModel(opt.depth_model), opt.device, image_size, opt.depth_height);
   }
@@ -250,7 +319,7 @@ int run(const Options& opt) {
   stages.capture = capture;
   stages.perceive = [&](RgbdFrame& frame) {
     if (depth_net) frame.depth = depth_net->predict(frame.color);
-    return orb ? orb->extract(frame.gray) : superpoint->extract(frame.gray);
+    return orb ? orb->extract(frame.gray) : superpoint ? superpoint->extract(frame.gray) : disk->extract(frame.color);
   };
   stages.track = [&](const RgbdFrame& frame, const Features& features) { return odometry.track(frame, features); };
   if (backend || !opt.map.empty()) {
@@ -318,7 +387,7 @@ int run(const Options& opt) {
   if (!opt.map.empty()) app::finishMap(opt.map, clouds.assemble(backend ? &*backend : nullptr), kMapVoxelM);
 
   // Accuracy only makes sense for a single replay pass (pingpong repeats timestamps).
-  if (!live && !opt.pingpong) {
+  if (!sequence_dir.empty() && !opt.pingpong) {
     if (const auto groundtruth = app::loadGroundtruth(sequence_dir)) {
       if (backend) {
         app::printAccuracy("odometry only", odometry_trajectory, *groundtruth);
@@ -349,9 +418,10 @@ int main(int argc, char** argv) {
     return run(parseArgs(argc, argv));
   } catch (const std::invalid_argument& e) {
     std::cerr << "error: " << e.what()
-              << "\nusage: neuroslam_run --source tum:DIR|camera:N [--calib FILE] [--fps F] [--duration S]"
-              << " [--pingpong] [--no-pacing] [--features orb|superpoint] [--matcher ratio|lightglue]"
-              << " [--backend-matcher ratio|lightglue] [--max-features N] [--depth sensor|neural] [--device cpu|dml] [--threads N]"
+              << "\nusage: neuroslam_run --source tum:DIR|camera:N|video:FILE [--calib FILE] [--tum-timing DIR]"
+              << " [--record FILE] [--fps F] [--duration S]"
+              << " [--pingpong] [--no-pacing] [--features orb|superpoint|disk] [--matcher ratio|lightglue]"
+              << " [--backend-matcher ratio|lightglue] [--max-features N] [--depth sensor|neural] [--device cpu|dml|cuda] [--threads N]"
               << " [--models DIR] [--depth-model NAME] [--depth-height N] [--depth-edge R] [--depth-align A] [--slam] [--ba-window N] [--no-loops]"
               << " [--icp off|refine|only] [--icp-method point|plane]"
               << " [--vocab FILE] [--capture-queue N] [--out FILE] [--map FILE]\n";

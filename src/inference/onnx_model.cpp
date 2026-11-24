@@ -1,15 +1,43 @@
 #include "inference/onnx_model.hpp"
 
 #include <atomic>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
 
+#ifdef NEUROSLAM_ORT_CUDA
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
 #include <dml_provider_factory.h>
+#endif
 
 namespace neuroslam {
 namespace {
 
 std::atomic<int> g_threads{0};
+
+#ifdef NEUROSLAM_ORT_CUDA
+/// The CUDA execution provider loads the CUDA runtime, cuBLAS, cuFFT and cuDNN
+/// DLLs by name. Put the directories fetch_deps.ps1 -Cuda installs them to
+/// (under NEUROSLAM_CUDA_LIBS_DIR, set by CMake) in front of this process's PATH.
+void addCudaLibrariesToPath() {
+  static std::once_flag once;
+  std::call_once(once, [] {
+    std::wstring path;
+    for (const char* lib : {"cuda_runtime", "cublas", "cufft", "cudnn"}) {
+      path += (std::filesystem::path(NEUROSLAM_CUDA_LIBS_DIR) / lib / "bin").wstring() + L';';
+    }
+    const DWORD n = GetEnvironmentVariableW(L"PATH", nullptr, 0);
+    if (n > 0) {
+      std::wstring old(n, L'\0');
+      old.resize(GetEnvironmentVariableW(L"PATH", old.data(), n));
+      path += old;
+    }
+    SetEnvironmentVariableW(L"PATH", path.c_str());
+  });
+}
+#endif
 
 Ort::Env& environment() {
   static Ort::Env env(ORT_LOGGING_LEVEL_WARNING, "NeuroSLAM");
@@ -35,10 +63,28 @@ std::string shapeString(const Ort::ConstTensorTypeAndShapeInfo& info) {
 Device parseDevice(std::string_view name) {
   if (name == "cpu") return Device::Cpu;
   if (name == "dml") return Device::DirectML;
-  throw std::invalid_argument("unknown device '" + std::string(name) + "' (expected cpu or dml)");
+  if (name == "cuda") return Device::Cuda;
+  throw std::invalid_argument("unknown device '" + std::string(name) + "' (expected cpu, dml or cuda)");
 }
 
-const char* deviceName(Device device) { return device == Device::Cpu ? "cpu" : "dml"; }
+const char* deviceName(Device device) {
+  switch (device) {
+    case Device::Cpu: return "cpu";
+    case Device::DirectML: return "dml";
+    case Device::Cuda: return "cuda";
+  }
+  return "?";
+}
+
+bool deviceInBuild(Device device) { return device == Device::Cpu || device == gpuDevice(); }
+
+Device gpuDevice() {
+#ifdef NEUROSLAM_ORT_CUDA
+  return Device::Cuda;
+#else
+  return Device::DirectML;
+#endif
+}
 
 void setInferenceThreads(int threads) {
   if (threads < 0) throw std::invalid_argument("setInferenceThreads: threads must be 0 (default) or positive");
@@ -55,6 +101,19 @@ OnnxModel::OnnxModel(const std::filesystem::path& path, Device device, const Dim
   options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
   if (const int threads = g_threads; threads > 0) options.SetIntraOpNumThreads(threads);
   for (const auto& [name, value] : fixed_dims) options.AddFreeDimensionOverrideByName(name.c_str(), value);
+  if (!deviceInBuild(device)) {
+    throw Ort::Exception(std::string("this build's ONNX Runtime has no ") + deviceName(device) +
+                             " execution provider (DirectML and CUDA are separate builds: CMake -DNEUROSLAM_ORT=" +
+                             (device == Device::Cuda ? "cuda" : "directml") + ")",
+                         ORT_NOT_IMPLEMENTED);
+  }
+#ifdef NEUROSLAM_ORT_CUDA
+  if (device == Device::Cuda) {
+    addCudaLibrariesToPath();
+    OrtCUDAProviderOptions cuda{};  // GPU 0; ONNX Runtime's defaults otherwise
+    options.AppendExecutionProvider_CUDA(cuda);
+  }
+#else
   if (device == Device::DirectML) {
     // Required by the DirectML execution provider.
     options.DisableMemPattern();
@@ -67,6 +126,7 @@ OnnxModel::OnnxModel(const std::filesystem::path& path, Device device, const Dim
     OrtDmlDeviceOptions device_options{OrtDmlPerformancePreference::HighPerformance, OrtDmlDeviceFilter::Gpu};
     Ort::ThrowOnError(dml->SessionOptionsAppendExecutionProvider_DML2(options, &device_options));
   }
+#endif
   session_ = Ort::Session(environment(), path.c_str(), options);
 
   Ort::AllocatorWithDefaultOptions allocator;

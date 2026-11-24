@@ -12,11 +12,19 @@
 
 namespace neuroslam {
 
-enum class Device { Cpu, DirectML };
+enum class Device { Cpu, DirectML, Cuda };
 
-/// "cpu" or "dml". Throws std::invalid_argument otherwise.
+/// "cpu", "dml" or "cuda". Throws std::invalid_argument otherwise.
 Device parseDevice(std::string_view name);
 const char* deviceName(Device device);
+
+/// ONNX Runtime comes in one GPU flavour per build: DirectML (any DirectX 12
+/// GPU; the default) or CUDA (NVIDIA; CMake -DNEUROSLAM_ORT=cuda, preset
+/// msvc-cuda). The CPU is always there. A session on a device the build lacks
+/// throws Ort::Exception, like a device that is missing at run time.
+bool deviceInBuild(Device device);
+/// This build's GPU device: DirectML, or CUDA in a CUDA build.
+Device gpuDevice();
 
 /// CPU threads per operator (ONNX Runtime's intra-op pool) for sessions
 /// created after the call; 0 (the default) leaves ONNX Runtime's choice,
@@ -42,9 +50,9 @@ struct TensorInput {
 
 /// One ONNX Runtime session for a model with float input tensors.
 /// DirectML runs on the high-performance DirectX 12 GPU (the discrete GPU on
-/// hybrid laptops); outputs are returned in CPU memory either way.
-/// DirectML allows only one Run at a time per session, so give each thread
-/// its own model.
+/// hybrid laptops), CUDA on NVIDIA GPU 0; outputs are returned in CPU memory
+/// either way. DirectML allows only one Run at a time per session, so give
+/// each thread its own model.
 class OnnxModel {
  public:
   using DimensionOverrides = std::vector<std::pair<std::string, std::int64_t>>;

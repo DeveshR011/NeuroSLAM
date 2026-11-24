@@ -16,17 +16,18 @@ Module names refer to [ARCHITECTURE.md](ARCHITECTURE.md).
 | 8 | LightGlue matching | features (LightGlue), odometry, backend | ✅ done (odometry −25% with 512 keypoints, full system unchanged; ratio test stays default) |
 | 9 | Scale alignment for network depth | odometry, apps | ✅ done (no gain on average: fr2/xyz −42%, fr1/desk +68% in the full system; off by default) |
 | 10 | ICP, depth networks, reduced precision | mapping, odometry, depth, apps | ✅ done (ICP +18% in the full system, off by default; ViT-B depth −30% RGB-only; FP16 / INT8 rarely faster) |
+| 11 | DISK, CUDA, video input | features, inference, runtime, apps | ✅ done (DISK −18% odometry, +19% full system; CUDA: depth 1.7–2× faster, SuperPoint 1.7× slower; video tracks like the PNGs) |
 
 ## Spec coverage
 What the original spec asked for, and where it is. "Instead" marks a substitute chosen on purpose; "not done" items are listed with the reason.
 
 | Spec item | Status | Where |
 |---|---|---|
-| Sensor input: RGB camera, RGB-D camera, recorded video | Webcam and TUM RGB-D sequences, replayed in real time. Not done: a live RGB-D camera (none available; needs a vendor SDK) and video files | `io`, `runtime`; Phases 1, 5, 10 |
+| Sensor input: RGB camera, RGB-D camera, recorded video | Webcam, video files (Media Foundation: MP4 / H.264, AVI / MJPEG) and TUM RGB-D sequences replayed in real time; any source can be recorded to video. Instead of an RGB-D camera: the webcam with network depth, tested live in Phase 11. Not done: a depth camera (none available; it needs a vendor SDK) | `io`, `runtime`; Phases 1, 5, 10, 11; ADR-022 |
 | Image processing: undistortion, grayscale, image pyramids | Done (ORB's own pyramid) | `core/camera`, `io`, `features` |
 | ORB features, Hamming matching, ratio test | Done | `features`; Phase 1 |
 | SuperPoint and LightGlue through ONNX Runtime | Done | `features`; Phases 3, 8 |
-| DISK | Not done (the spec lists it for optional experiments) | – |
+| DISK | Done: DISK through ONNX Runtime, matched with the ratio test. LightGlue for DISK is not included | `features`; Phase 11 |
 | Depth networks: MiDaS, Depth Anything V2, ZoeDepth | MiDaS v2.1 small, Depth Anything V2-S and -B. Instead of ZoeDepth (no ONNX export): Depth Anything V2-B | `depth`; Phases 3, 10; ADR-019 |
 | Back-projection to coloured point clouds | Done | `mapping`; Phase 2 |
 | Voxel grid, statistical and radius outlier removal | Done | `mapping`; Phases 2, 7, 10 |
@@ -37,14 +38,14 @@ What the original spec asked for, and where it is. "Instead" marks a substitute 
 | SLAM backend: pose graph, loop closure, bundle adjustment (g2o or Ceres) | Done with Ceres | `backend`; Phase 4 |
 | ONNX Runtime in C++, latency split into preprocess / inference / postprocess | Done | `inference`; Phase 3 |
 | Graph optimization, FP16, INT8, DirectML, thread tuning, buffer reuse | Done | `inference`; Phases 3, 10 |
-| CUDA execution provider | Not done: it needs a different ONNX Runtime package plus CUDA and cuDNN; DirectML runs the same models on the GPU | – |
+| CUDA execution provider | Done as a second build (preset `msvc-cuda`, `fetch_deps.ps1 -Cuda`); DirectML stays the default | `inference`; Phase 11; ADR-021 |
 | Multithreaded pipeline, timestamped bounded queues | Done | `runtime`; Phase 5 |
 | Qt6 desktop application with the spec's ten features | Done | `apps/studio`; Phase 6; webcam tested in Phase 10 |
 | Stack: C++20, CMake, OpenCV, Eigen, Qt6, OpenGL, Ceres, GoogleTest | Done | – |
 | Stack: OpenMP, Tracy / Google Benchmark, nanobind, PyTorch training | Instead: `std::thread`; built-in latency statistics and `neuroslam_bench`; no Python bindings; published pretrained ONNX exports, no training | – |
 | Dataset: TUM RGB-D | Four sequences | Phase 7 |
-| EuRoC MAV, KITTI | Not done (the spec says to start with TUM) | – |
-| IMU | Not done (the spec leaves it for later) | – |
+| EuRoC MAV, KITTI | Not done: KITTI was skipped, and EuRoC (about 6 GB for the Vicon Room 1 sequences) was not downloaded | – |
+| IMU | Not done: it needs IMU data, such as EuRoC's (not downloaded), or an IMU on the camera | – |
 | Metrics: ATE, RPE, depth AbsRel and RMSE, point-cloud accuracy, FPS, p50/p95 latency, memory | Done | `eval`, apps; Phases 7, 10 |
 | Experiments 1–5 (features, depth models, CPU vs GPU, classical vs hybrid, ablations) | Done on four sequences | [EXPERIMENTS.md](EXPERIMENTS.md) |
 
@@ -644,3 +645,105 @@ CPU threads per operator, inference p50 (another session, 20 calls per process):
 - **The PnP guard is tested on synthetic poses and the TUM reruns** (identical results), not on the webcam again: the camera was not reopened after the fix.
 - **One run per cell.** CPU timings differ between sessions on this laptop: the CPU here was 2.5–4× faster than in the Phase 7 benchmark, while GPU times agreed within 4% (EXPERIMENTS.md, Experiment 3b).
 - **Not tried:** a joint PnP + ICP cost instead of replacing the PnP pose, ICP in the backend, and colour ICP.
+
+## Phase 11: DISK, CUDA and video input ✅
+**Goal:** implement the spec items still open after Phase 10 that this laptop can run: DISK features, the CUDA execution provider and recorded video as an input. There is no depth camera here, so the laptop camera with network depth stands in for a live RGB-D source in one 30 s test.
+
+**Built.**
+- **DISK** (`features`). `DiskExtractor` runs `models/disk.onnx` (4.4 MB, pinned by hash in `fetch_deps.ps1`).
+  - It takes the colour image as planar RGB in [0, 1] and returns keypoints, scores and 128-d unit descriptors.
+  - The 1000 strongest keypoints are kept by the same `strongestKeypoints` as SuperPoint's and matched with the ratio test.
+  - `--features disk` works in `neuroslam_vo`, `neuroslam_run`, `neuroslam_vocab`, `neuroslam_bench` and the studio. Its loop-closure vocabulary (`models/vocab_disk.bin`) was trained on fr1/xyz like the others.
+- **CUDA** (`inference`, ADR-021).
+  - `Device::Cuda` (`--device cuda`) and a second build next to the DirectML one: preset `msvc-cuda`, dependencies from `fetch_deps.ps1 -Cuda`.
+  - `gpuDevice()` is the build's GPU and the apps' default device.
+  - `neuroslam_bench` measures every device the build has.
+- **Video files** (`runtime`, ADR-022).
+  - `VideoSource` reads MP4 / H.264 and AVI / Motion JPEG through Media Foundation, paced at the file's rate or unpaced. `openVideoWriter` writes them.
+  - `neuroslam_run` gains three options:
+    - `--source video:FILE` reads a video file;
+    - `--record FILE` saves any source to a video file;
+    - `--tum-timing DIR` scores a video recorded from a TUM sequence against that sequence's ground truth.
+- **Experiments:** four configurations × four sequences (16 runs, 160 in `results/phase7/`), and a DirectML vs CUDA benchmark (`bench_gpu.log`). EXPERIMENTS.md has them as Experiments 1e and 3d and findings 13–15.
+- **Tests:**
+  - DISK: bounded, unit-norm descriptors; on an image shifted by a known offset, the ratio test matches 917 of 1000 keypoints, 98.9% of them correctly. DirectML finds the same keypoints as the CPU.
+  - CUDA: depth and SuperPoint keypoints match the CPU's. Each build has the CPU and exactly one GPU flavour.
+  - Video: every frame of an MP4 and an AVI is read back with the right content, and reading stops after the duration and uses given timestamps.
+  - 87 tests in each build. The DirectML build passes all of them except the CUDA test, which skips itself; the CUDA build skips the three DirectML tests.
+
+### Exit criterion: DISK, CUDA and video implemented, tested and measured on the four sequences
+**Met.** Details are in [EXPERIMENTS.md](EXPERIMENTS.md), Experiments 1e and 3d and findings 13–15.
+
+DISK against SuperPoint, both with the ratio test and 1000 keypoints (ATE in cm, mean over the four sequences; "Change" is the geometric mean over sequences):
+
+| System | SuperPoint | DISK | Change | ms / frame (SuperPoint → DISK) |
+|---|---|---|---|---|
+| Odometry, Kinect depth, SE(3) | 6.88 | 5.53 | −18% | 21 → 68 |
+| BA + loops, Kinect depth, SE(3) | 1.58 | 2.09 | +19% (all from fr3/office) | 39 → 80 |
+| BA + loops, network depth, Sim(3) | 8.62 | 8.92 | +7% | 90 → 164 |
+
+DirectML against CUDA, inference p50 (50 calls on the first fr1/desk frame, one process per model and provider, one session):
+
+| Model | DirectML | CUDA | CUDA / DirectML |
+|---|---|---|---|
+| SuperPoint, 640×480 | 9.6 ms | 16.4 ms | 1.71× |
+| SuperPoint FP16 | 4.4 ms | 12.8 ms | 2.90× |
+| DISK, 640×480 | 58.2 ms | 60.0 ms | 1.03× |
+| LightGlue, 512 keypoints | 16.4 ms | 17.0 ms | 1.04× |
+| Depth Anything V2-S, 518×392 | 38.7 ms | 22.9 ms | 0.59× |
+| Depth Anything V2-S FP16 | 378 ms | 14.9 ms | 0.04× |
+| Depth Anything V2-B, 518×392 | 98.8 ms | 56.3 ms | 0.57× |
+
+The full RGB-only system (SuperPoint, network depth, BA + loops) on CUDA: mean Sim(3) ATE 8.70 cm against DirectML's 8.62 cm, at 104 against 90 ms per frame, from a different session.
+
+Video, fr1/xyz in `neuroslam_run` (ORB, network depth, BA + loops, unpaced with a 1000-frame capture queue, so nothing dropped):
+
+| Source | Keyframes | Loops | Odometry only, Sim(3) | BA + loops, Sim(3) | BA + loops, SE(3) |
+|---|---|---|---|---|---|
+| PNG sequence | 111 | 47 | 6.70 cm | 2.35 cm | 12.69 cm |
+| H.264 MP4 (30 MB), recorded with `--record` | 110 | 46 | 4.81 cm | 2.50 cm | 12.81 cm |
+
+### Live laptop-camera RGB-D test (30 s)
+- **Setup:** `neuroslam_run --source camera:0 --calib config\webcam_640x480_approx.yaml --features superpoint --depth neural --slam --duration 30`. SuperPoint and Depth Anything V2-S ran on DirectML, with BA and loop closure, in real time; frames were dropped at capture when the queue was full.
+- **It shared the GPU with a DISK experiment** that was running at the same time, so its latencies are pessimistic.
+- **Throughput:**
+  - The camera delivered 400 frames (13.2 FPS, against 25.6 FPS in the Phase 10 studio run).
+  - 257 frames were tracked (8.5 FPS) and 143 dropped (36%).
+  - Perception (SuperPoint + depth) took 121 ms p50 and tracking 6 ms. A keyframe's backend work took 187 ms p50.
+  - End-to-end latency was 247 ms p50 and 380 ms p95.
+- **Tracking:** 118 of the 257 frames were lost. The run made 13 keyframes and closed 9 loops.
+- **Map:** 249,600 points; 106,768 after the 1 cm voxel grid and 103,333 after outlier removal.
+- **There is no ground truth, so there is no accuracy number.** The trajectory and map show the room and stay in the ignored `results/webcam/` folder.
+
+**Findings**
+1. **DISK gives the cleanest matches.**
+   - Its inlier share is 85–93%, against SuperPoint's 67–78%.
+   - Its translational RPE is the lowest of the three extractors on every sequence.
+   - Odometry improves by 18% over SuperPoint, about as much as ORB's 19%.
+2. **DISK does not improve the full system.**
+   - With Kinect depth it is +19%, all from fr3/office (3.94 vs 1.92 cm), where it accepted one loop 17.4 cm off. On the other three sequences it is within 0.11 cm of SuperPoint.
+   - With network depth it is +7%.
+   - It costs 54–71 ms of inference per frame instead of SuperPoint's 12 ms, and 1.16 instead of 0.40 GB of GPU memory.
+3. **CUDA speeds up the depth network, but not SuperPoint.**
+   - Depth Anything runs 1.7–2× faster on CUDA, and FP16 Depth Anything 25× faster than on DirectML (14.9 vs 378 ms). The FP16 slowdown measured in Phase 10 is therefore specific to DirectML.
+   - SuperPoint is 1.7× slower on CUDA.
+   - The full system's accuracy is the same on both providers.
+4. **Video compression barely moves the full system.**
+   - The full system's Sim(3) ATE is 2.50 cm from the MP4 against 2.35 cm from the PNGs.
+   - The threaded runtime on the PNGs gives exactly `neuroslam_vo`'s result for the same configuration (2.35 cm).
+   - Odometry alone moves more (4.81 vs 6.70 cm). Single runs move about this much from small numerical changes (EXPERIMENTS.md finding 12).
+5. **The live test ran end to end without a depth sensor**, with keyframes, loop closures and a filtered map. Tracking was lost on 46% of the tracked frames.
+
+### Scope notes
+- **No LightGlue for DISK.** Its ONNX model (45.8 MB) was not downloaded.
+- **DISK uses SuperPoint's settings:** 1000 keypoints, the ratio test's threshold and the 50-inlier loop acceptance threshold. Retuning them for DISK, whose matches have more inliers, was not tried.
+- **The studio has neither a video source nor the CUDA device** (ADR-021).
+- **`--record` was used on a TUM replay only,** not on the webcam.
+- **No depth camera.** The live RGB-D test used the laptop camera with network depth; a real depth camera needs its vendor SDK.
+- **EuRoC, KITTI and the IMU are not done.**
+  - KITTI was skipped.
+  - EuRoC (about 6 GB) was not downloaded.
+  - IMU fusion needs IMU data, such as EuRoC's.
+- **Why SuperPoint is slower on CUDA was not investigated.** The CUDA provider runs with ONNX Runtime's default options.
+- **One run per cell.** The CUDA full-system runs come from a different session than the DirectML runs. In that session the CPU-only stages were also slower (tracking 35%, BA 4–11%), so the per-frame times do not compare the providers.
+- **The live test is one run.** It had no ground truth and shared the GPU.

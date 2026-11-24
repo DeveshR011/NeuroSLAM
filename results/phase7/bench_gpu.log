@@ -1,0 +1,163 @@
+$ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only superpoint --devices dml
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 50 iterations)
+cpu threads per operator: 0 (0 = ONNX Runtime default)
+superpoint      dml   640x480       0.07      9.57    11.46      0.10     276    404
+$ D:\NeuroSlam\build\msvc-cuda\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only superpoint --devices cuda
+[0;93m2026-11-24 23:54:21.8678626 [W:onnxruntime:NeuroSLAM, scatter_nd.h:51 onnxruntime::cuda::ScatterNDWithAtomicReduction::ScatterNDWithAtomicReduction] ScatterND with reduction=='none' only guarantees to be correct if indices are not duplicated.[m
+[0;93m2026-11-24 23:54:21.8695975 [W:onnxruntime:NeuroSLAM, scatter_nd.h:51 onnxruntime::cuda::ScatterNDWithAtomicReduction::ScatterNDWithAtomicReduction] ScatterND with reduction=='none' only guarantees to be correct if indices are not duplicated.[m
+[0;93m2026-11-24 23:54:21.8711781 [W:onnxruntime:NeuroSLAM, scatter_nd.h:51 onnxruntime::cuda::ScatterNDWithAtomicReduction::ScatterNDWithAtomicReduction] ScatterND with reduction=='none' only guarantees to be correct if indices are not duplicated.[m
+[0;93m2026-11-24 23:54:21.8731541 [W:onnxruntime:NeuroSLAM, scatter_nd.h:51 onnxruntime::cuda::ScatterNDWithAtomicReduction::ScatterNDWithAtomicReduction] ScatterND with reduction=='none' only guarantees to be correct if indices are not duplicated.[m
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 50 iterations)
+cpu threads per operator: 0 (0 = ONNX Runtime default)
+superpoint      cuda  640x480       0.09     16.39    21.22      0.14     780    690
+$ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only superpoint-fp16 --devices dml
+[0;93m2026-11-24 23:54:23.8796365 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sub node '/Sub_3'[m
+[0;93m2026-11-24 23:54:23.8852695 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sub node '/Sub_1'[m
+[0;93m2026-11-24 23:54:23.8894800 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sub node '/Sub_3'[m
+[0;93m2026-11-24 23:54:23.8907712 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sub node '/Sub_1'[m
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 50 iterations)
+cpu threads per operator: 0 (0 = ONNX Runtime default)
+superpoint-fp16 dml   640x480       0.04      4.41     5.92      0.08     271    259
+$ D:\NeuroSlam\build\msvc-cuda\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only superpoint-fp16 --devices cuda
+[0;93m2026-11-24 23:54:25.0654284 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sub node '/Sub_3'[m
+[0;93m2026-11-24 23:54:25.0756967 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sub node '/Sub_1'[m
+[0;93m2026-11-24 23:54:25.0809317 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sub node '/Sub_3'[m
+[0;93m2026-11-24 23:54:25.0830779 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sub node '/Sub_1'[m
+[0;93m2026-11-24 23:54:25.1007867 [W:onnxruntime:, transformer_memcpy.cc:111 onnxruntime::MemcpyTransformer::ApplyImpl] 3 Memcpy nodes are added to the graph main_graph for CUDAExecutionProvider. It might have negative impact on performance (including unable to run CUDA graph). Set session_options.log_severity_level=1 to see the detail logs before this message.[m
+[0;93m2026-11-24 23:54:25.1040790 [W:onnxruntime:, session_state.cc:1327 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Some nodes were not assigned to the preferred execution providers which may or may not have an negative impact on performance. e.g. ORT explicitly assigns shape related ops to CPU to improve perf.[m
+[0;93m2026-11-24 23:54:25.1047703 [W:onnxruntime:, session_state.cc:1329 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Rerunning with verbose output on a non-minimal build will show node assignments.[m
+[0;93m2026-11-24 23:54:25.1534112 [W:onnxruntime:NeuroSLAM, scatter_nd.h:51 onnxruntime::cuda::ScatterNDWithAtomicReduction::ScatterNDWithAtomicReduction] ScatterND with reduction=='none' only guarantees to be correct if indices are not duplicated.[m
+[0;93m2026-11-24 23:54:25.1543846 [W:onnxruntime:NeuroSLAM, scatter_nd.h:51 onnxruntime::cuda::ScatterNDWithAtomicReduction::ScatterNDWithAtomicReduction] ScatterND with reduction=='none' only guarantees to be correct if indices are not duplicated.[m
+[0;93m2026-11-24 23:54:25.1553261 [W:onnxruntime:NeuroSLAM, scatter_nd.h:51 onnxruntime::cuda::ScatterNDWithAtomicReduction::ScatterNDWithAtomicReduction] ScatterND with reduction=='none' only guarantees to be correct if indices are not duplicated.[m
+[0;93m2026-11-24 23:54:25.1563105 [W:onnxruntime:NeuroSLAM, scatter_nd.h:51 onnxruntime::cuda::ScatterNDWithAtomicReduction::ScatterNDWithAtomicReduction] ScatterND with reduction=='none' only guarantees to be correct if indices are not duplicated.[m
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 50 iterations)
+cpu threads per operator: 0 (0 = ONNX Runtime default)
+superpoint-fp16 cuda  640x480       0.10     12.81    16.05      0.17    1053    690
+$ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only disk --devices dml
+[0;93m2026-11-24 23:54:27.2665118 [W:onnxruntime:, session_state.cc:1327 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Some nodes were not assigned to the preferred execution providers which may or may not have an negative impact on performance. e.g. ORT explicitly assigns shape related ops to CPU to improve perf.[m
+[0;93m2026-11-24 23:54:27.2687429 [W:onnxruntime:, session_state.cc:1329 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Rerunning with verbose output on a non-minimal build will show node assignments.[m
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 50 iterations)
+cpu threads per operator: 0 (0 = ONNX Runtime default)
+disk            dml   640x480       1.03     58.18    64.39      0.14     273   1158
+$ D:\NeuroSlam\build\msvc-cuda\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only disk --devices cuda
+[0;93m2026-11-24 23:54:31.4078022 [W:onnxruntime:, session_state.cc:1327 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Some nodes were not assigned to the preferred execution providers which may or may not have an negative impact on performance. e.g. ORT explicitly assigns shape related ops to CPU to improve perf.[m
+[0;93m2026-11-24 23:54:31.4111363 [W:onnxruntime:, session_state.cc:1329 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Rerunning with verbose output on a non-minimal build will show node assignments.[m
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 50 iterations)
+cpu threads per operator: 0 (0 = ONNX Runtime default)
+disk            cuda  640x480       1.14     59.98    77.58      0.22     869   1200
+$ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only lightglue --devices dml
+[0;93m2026-11-24 23:54:36.8257741 [W:onnxruntime:, session_state.cc:1327 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Some nodes were not assigned to the preferred execution providers which may or may not have an negative impact on performance. e.g. ORT explicitly assigns shape related ops to CPU to improve perf.[m
+[0;93m2026-11-24 23:54:36.8281306 [W:onnxruntime:, session_state.cc:1329 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Rerunning with verbose output on a non-minimal build will show node assignments.[m
+[0;93m2026-11-24 23:54:42.0812955 [W:onnxruntime:, session_state.cc:1327 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Some nodes were not assigned to the preferred execution providers which may or may not have an negative impact on performance. e.g. ORT explicitly assigns shape related ops to CPU to improve perf.[m
+[0;93m2026-11-24 23:54:42.0855068 [W:onnxruntime:, session_state.cc:1329 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Rerunning with verbose output on a non-minimal build will show node assignments.[m
+[0;93m2026-11-24 23:54:46.8681784 [W:onnxruntime:, session_state.cc:1327 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Some nodes were not assigned to the preferred execution providers which may or may not have an negative impact on performance. e.g. ORT explicitly assigns shape related ops to CPU to improve perf.[m
+[0;93m2026-11-24 23:54:46.8690963 [W:onnxruntime:, session_state.cc:1329 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Rerunning with verbose output on a non-minimal build will show node assignments.[m
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 50 iterations)
+cpu threads per operator: 0 (0 = ONNX Runtime default)
+lightglue       dml   834x892       0.25     41.66    46.29      0.20     143    349
+lightglue       dml   512x512       0.13     16.40    18.30      0.13     143    285
+lightglue       dml   256x256       0.07      8.07     9.19      0.07     147    235
+$ D:\NeuroSlam\build\msvc-cuda\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only lightglue --devices cuda
+[0;93m2026-11-24 23:54:49.6996787 [W:onnxruntime:NeuroSLAM, scatter_nd.h:51 onnxruntime::cuda::ScatterNDWithAtomicReduction::ScatterNDWithAtomicReduction] ScatterND with reduction=='none' only guarantees to be correct if indices are not duplicated.[m
+[0;93m2026-11-24 23:54:49.7012178 [W:onnxruntime:NeuroSLAM, scatter_nd.h:51 onnxruntime::cuda::ScatterNDWithAtomicReduction::ScatterNDWithAtomicReduction] ScatterND with reduction=='none' only guarantees to be correct if indices are not duplicated.[m
+[0;93m2026-11-24 23:54:49.7027046 [W:onnxruntime:NeuroSLAM, scatter_nd.h:51 onnxruntime::cuda::ScatterNDWithAtomicReduction::ScatterNDWithAtomicReduction] ScatterND with reduction=='none' only guarantees to be correct if indices are not duplicated.[m
+[0;93m2026-11-24 23:54:49.7050505 [W:onnxruntime:NeuroSLAM, scatter_nd.h:51 onnxruntime::cuda::ScatterNDWithAtomicReduction::ScatterNDWithAtomicReduction] ScatterND with reduction=='none' only guarantees to be correct if indices are not duplicated.[m
+[0;93m2026-11-24 23:54:50.3696696 [W:onnxruntime:, session_state.cc:1327 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Some nodes were not assigned to the preferred execution providers which may or may not have an negative impact on performance. e.g. ORT explicitly assigns shape related ops to CPU to improve perf.[m
+[0;93m2026-11-24 23:54:50.3704329 [W:onnxruntime:, session_state.cc:1329 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Rerunning with verbose output on a non-minimal build will show node assignments.[m
+[0;93m2026-11-24 23:54:53.5595469 [W:onnxruntime:NeuroSLAM, scatter_nd.h:51 onnxruntime::cuda::ScatterNDWithAtomicReduction::ScatterNDWithAtomicReduction] ScatterND with reduction=='none' only guarantees to be correct if indices are not duplicated.[m
+[0;93m2026-11-24 23:54:53.5628700 [W:onnxruntime:NeuroSLAM, scatter_nd.h:51 onnxruntime::cuda::ScatterNDWithAtomicReduction::ScatterNDWithAtomicReduction] ScatterND with reduction=='none' only guarantees to be correct if indices are not duplicated.[m
+[0;93m2026-11-24 23:54:53.5638123 [W:onnxruntime:NeuroSLAM, scatter_nd.h:51 onnxruntime::cuda::ScatterNDWithAtomicReduction::ScatterNDWithAtomicReduction] ScatterND with reduction=='none' only guarantees to be correct if indices are not duplicated.[m
+[0;93m2026-11-24 23:54:53.5681050 [W:onnxruntime:NeuroSLAM, scatter_nd.h:51 onnxruntime::cuda::ScatterNDWithAtomicReduction::ScatterNDWithAtomicReduction] ScatterND with reduction=='none' only guarantees to be correct if indices are not duplicated.[m
+[0;93m2026-11-24 23:54:54.8844630 [W:onnxruntime:, session_state.cc:1327 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Some nodes were not assigned to the preferred execution providers which may or may not have an negative impact on performance. e.g. ORT explicitly assigns shape related ops to CPU to improve perf.[m
+[0;93m2026-11-24 23:54:54.8855904 [W:onnxruntime:, session_state.cc:1329 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Rerunning with verbose output on a non-minimal build will show node assignments.[m
+[0;93m2026-11-24 23:54:57.5294573 [W:onnxruntime:NeuroSLAM, scatter_nd.h:51 onnxruntime::cuda::ScatterNDWithAtomicReduction::ScatterNDWithAtomicReduction] ScatterND with reduction=='none' only guarantees to be correct if indices are not duplicated.[m
+[0;93m2026-11-24 23:54:57.5302624 [W:onnxruntime:NeuroSLAM, scatter_nd.h:51 onnxruntime::cuda::ScatterNDWithAtomicReduction::ScatterNDWithAtomicReduction] ScatterND with reduction=='none' only guarantees to be correct if indices are not duplicated.[m
+[0;93m2026-11-24 23:54:57.5309979 [W:onnxruntime:NeuroSLAM, scatter_nd.h:51 onnxruntime::cuda::ScatterNDWithAtomicReduction::ScatterNDWithAtomicReduction] ScatterND with reduction=='none' only guarantees to be correct if indices are not duplicated.[m
+[0;93m2026-11-24 23:54:57.5348813 [W:onnxruntime:NeuroSLAM, scatter_nd.h:51 onnxruntime::cuda::ScatterNDWithAtomicReduction::ScatterNDWithAtomicReduction] ScatterND with reduction=='none' only guarantees to be correct if indices are not duplicated.[m
+[0;93m2026-11-24 23:54:58.8981450 [W:onnxruntime:, session_state.cc:1327 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Some nodes were not assigned to the preferred execution providers which may or may not have an negative impact on performance. e.g. ORT explicitly assigns shape related ops to CPU to improve perf.[m
+[0;93m2026-11-24 23:54:58.9062818 [W:onnxruntime:, session_state.cc:1329 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Rerunning with verbose output on a non-minimal build will show node assignments.[m
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 50 iterations)
+cpu threads per operator: 0 (0 = ONNX Runtime default)
+lightglue       cuda  833x891       0.28     39.58    49.95      0.30      77    222
+lightglue       cuda  512x512       0.15     17.00    18.47      0.20      48    216
+lightglue       cuda  256x256       0.09     13.27    15.28      0.12      35    152
+$ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only depth-v2-s --devices dml
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 50 iterations)
+cpu threads per operator: 0 (0 = ONNX Runtime default)
+depth-v2-s      dml   518x392       1.99     38.68    44.86      0.29     371    408
+depth-v2-s      dml   686x518       7.17    103.94   112.43      0.44     200    805
+$ D:\NeuroSlam\build\msvc-cuda\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only depth-v2-s --devices cuda
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 50 iterations)
+cpu threads per operator: 0 (0 = ONNX Runtime default)
+depth-v2-s      cuda  518x392       1.76     22.95    29.65      0.27     821    676
+depth-v2-s      cuda  686x518       6.75     51.44    66.40      0.51      98    530
+$ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only depth-v2-s-fp16 --devices dml
+[0;93m2026-11-24 23:55:21.4159541 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Resize node '/Resize'[m
+[0;93m2026-11-24 23:55:21.4187252 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.0/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:21.4213588 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.1/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:21.4235895 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.2/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:21.4250232 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.3/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:21.4260855 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.4/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:21.4272298 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.5/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:21.4292715 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.6/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:21.4305113 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.7/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:21.4315939 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.8/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:21.4329003 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.9/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:21.4344148 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.10/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:21.4362420 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.11/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:21.4727324 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.2/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:21.4733365 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.1/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:21.4738578 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.0/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:21.4749961 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Resize node '/Resize'[m
+[0;93m2026-11-24 23:55:21.4757387 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.5/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:21.4764639 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.4/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:21.4775195 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.3/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:21.4787839 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.8/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:21.4797751 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.7/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:21.4803076 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.6/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:21.4808623 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.11/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:21.4814112 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.10/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:21.4821602 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.9/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:21.8103998 [W:onnxruntime:, session_state.cc:1327 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Some nodes were not assigned to the preferred execution providers which may or may not have an negative impact on performance. e.g. ORT explicitly assigns shape related ops to CPU to improve perf.[m
+[0;93m2026-11-24 23:55:21.8110651 [W:onnxruntime:, session_state.cc:1329 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Rerunning with verbose output on a non-minimal build will show node assignments.[m
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 50 iterations)
+cpu threads per operator: 0 (0 = ONNX Runtime default)
+depth-v2-s-fp16 dml   518x392       8.17    378.04   471.43      0.39     347    259
+$ D:\NeuroSlam\build\msvc-cuda\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only depth-v2-s-fp16 --devices cuda
+[0;93m2026-11-24 23:55:41.6140783 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Resize node '/Resize'[m
+[0;93m2026-11-24 23:55:41.6162704 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.0/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:41.6196193 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.1/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:41.6239474 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.2/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:41.6256961 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.3/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:41.6271026 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.4/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:41.6286465 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.5/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:41.6303280 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.6/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:41.6317143 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.7/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:41.6331820 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.8/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:41.6349712 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.9/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:41.6365922 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.10/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:41.6380601 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.11/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:41.6680724 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.2/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:41.6685794 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.1/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:41.6690484 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.0/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:41.6698549 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Resize node '/Resize'[m
+[0;93m2026-11-24 23:55:41.6706824 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.5/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:41.6713260 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.4/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:41.6720671 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.3/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:41.6727489 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.8/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:41.6733807 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.7/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:41.6740158 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.6/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:41.6746952 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.11/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:41.6753220 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.10/attn/Sqrt'[m
+[0;93m2026-11-24 23:55:41.6759417 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.9/attn/Sqrt'[m
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 50 iterations)
+cpu threads per operator: 0 (0 = ONNX Runtime default)
+depth-v2-s-fp16 cuda  518x392       2.13     14.89    17.29      0.32    1061    424
+$ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only depth-v2-b --devices dml
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 50 iterations)
+cpu threads per operator: 0 (0 = ONNX Runtime default)
+depth-v2-b      dml   518x392       3.86     98.79   111.76      0.37     643   1109
+$ D:\NeuroSlam\build\msvc-cuda\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only depth-v2-b --devices cuda
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 50 iterations)
+cpu threads per operator: 0 (0 = ONNX Runtime default)
+depth-v2-b      cuda  518x392       3.62     56.28    72.59      0.45     837   1198

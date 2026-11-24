@@ -32,4 +32,9 @@ class SuperPointExtractor {
   InferenceTiming timing_;
 };
 
+/// Decodes a keypoint network's outputs: keypoints [1,N,2] (x, y; int64 or
+/// float), scores [1,N] and descriptors [1,N,D]. Keeps the `max_features`
+/// highest-scoring keypoints. Shared by SuperPoint and DISK.
+Features strongestKeypoints(const std::vector<Ort::Value>& outputs, int max_features, const char* model_name);
+
 }  // namespace neuroslam

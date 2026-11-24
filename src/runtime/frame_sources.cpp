@@ -86,4 +86,51 @@ std::optional<RgbdFrame> CameraSource::next() {
   return frame;
 }
 
+VideoSource::VideoSource(const std::filesystem::path& file, VideoOptions options) : options_(std::move(options)) {
+  if (!std::filesystem::is_regular_file(file) || !capture_.open(file.string(), cv::CAP_ANY)) {
+    throw std::runtime_error("cannot open video " + file.string());
+  }
+  if (options_.fps <= 0.0) options_.fps = capture_.get(cv::CAP_PROP_FPS);
+  if (!(options_.fps > 0.0)) throw std::runtime_error("video " + file.string() + " reports no frame rate: give one");
+  size_ = {static_cast<int>(capture_.get(cv::CAP_PROP_FRAME_WIDTH)),
+           static_cast<int>(capture_.get(cv::CAP_PROP_FRAME_HEIGHT))};
+}
+
+double VideoSource::reportedFrameCount() const { return capture_.get(cv::CAP_PROP_FRAME_COUNT); }
+
+std::optional<RgbdFrame> VideoSource::next() {
+  if (emitted_ == 0) start_ = Clock::now();
+  const double stream_time = static_cast<double>(emitted_) / options_.fps;
+  if (options_.duration_s > 0.0 && stream_time >= options_.duration_s) return std::nullopt;
+
+  RgbdFrame frame;
+  if (!capture_.read(frame.color) || frame.color.empty()) return std::nullopt;
+  if (!options_.timestamps.empty() && emitted_ >= options_.timestamps.size()) {
+    throw std::runtime_error("the video has more frames than the " + std::to_string(options_.timestamps.size()) +
+                             " timestamps given");
+  }
+  if (options_.realtime) {
+    std::this_thread::sleep_until(start_ + std::chrono::duration_cast<Clock::duration>(
+                                               std::chrono::duration<double>(stream_time)));
+  }
+  cv::cvtColor(frame.color, frame.gray, cv::COLOR_BGR2GRAY);
+  frame.timestamp = options_.timestamps.empty() ? stream_time : options_.timestamps[emitted_];
+  frame.id = emitted_++;
+  return frame;
+}
+
+cv::VideoWriter openVideoWriter(const std::filesystem::path& file, double fps, cv::Size size) {
+  const std::string ext = file.extension().string();
+  cv::VideoWriter writer;
+  if (ext == ".mp4") {
+    writer.open(file.string(), cv::CAP_MSMF, cv::VideoWriter::fourcc('H', '2', '6', '4'), fps, size);
+  } else if (ext == ".avi") {
+    writer.open(file.string(), cv::CAP_OPENCV_MJPEG, cv::VideoWriter::fourcc('M', 'J', 'P', 'G'), fps, size);
+  } else {
+    throw std::runtime_error("video files must be .mp4 or .avi: " + file.string());
+  }
+  if (!writer.isOpened()) throw std::runtime_error("cannot write video " + file.string());
+  return writer;
+}
+
 }  // namespace neuroslam

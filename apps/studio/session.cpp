@@ -13,6 +13,7 @@
 #include "eval/metrics.hpp"
 #include "features/matcher.hpp"
 #include "features/orb.hpp"
+#include "features/disk.hpp"
 #include "features/superpoint.hpp"
 #include "io/calibration.hpp"
 #include "io/tum_dataset.hpp"
@@ -113,6 +114,7 @@ struct Session::Run {
   std::optional<CameraSource> camera_source;
   std::optional<OrbExtractor> orb;
   std::optional<SuperPointExtractor> superpoint;
+  std::optional<DiskExtractor> disk;
   std::optional<NeuralDepth> depth_net;
   // One LightGlue session per thread: tracking and the keyframe stage run concurrently.
   std::optional<LightGlueMatcher> track_lightglue, backend_lightglue;
@@ -294,6 +296,8 @@ void Session::work(SessionConfig cfg) {
       run->orb.emplace(kMaxFeatures);
     } else if (cfg.features == "superpoint") {
       run->superpoint.emplace(cfg.models / "superpoint.onnx", cfg.device, run->image_size, kMaxFeatures);
+    } else if (cfg.features == "disk") {
+      run->disk.emplace(cfg.models / "disk.onnx", cfg.device, run->image_size, kMaxFeatures);
     } else {
       throw std::runtime_error("unknown features " + cfg.features);
     }
@@ -373,7 +377,9 @@ void Session::work(SessionConfig cfg) {
     stages.perceive = [&](RgbdFrame& frame) {
       const Stopwatch t;
       if (r.depth_net) frame.depth = r.depth_net->predict(frame.color);
-      Features features = r.orb ? r.orb->extract(frame.gray) : r.superpoint->extract(frame.gray);
+      Features features = r.orb          ? r.orb->extract(frame.gray)
+                          : r.superpoint ? r.superpoint->extract(frame.gray)
+                                         : r.disk->extract(frame.color);
       std::lock_guard lock(mutex_);
       telemetry_.perceive_ms.add(t.elapsedMs());
       return features;

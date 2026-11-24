@@ -4,12 +4,12 @@
 //   neuroslam_vo <tum_sequence_dir> [options]
 //     --out FILE         trajectory output, TUM format         (default trajectory.txt)
 //     --map FILE         export the keyframe point-cloud map (.ply or .pcd)
-//     --features NAME    orb | superpoint                       (default orb)
+//     --features NAME    orb | superpoint | disk                (default orb)
 //     --matcher NAME     ratio | lightglue (SuperPoint only)    (default ratio)
 //     --backend-matcher NAME  matcher for the backend's keyframe pairs (default: --matcher)
 //     --max-features N   keypoints per frame; also LightGlue's static size (default 1000)
 //     --depth NAME       sensor | neural                        (default sensor)
-//     --device NAME      cpu | dml, for the neural models       (default dml)
+//     --device NAME      cpu | dml | cuda, for the neural models (default: the build's GPU)
 //     --models DIR       ONNX model directory                   (default models)
 //     --depth-model NAME da2-s | da2-b | da2-s-fp16 | da2-s-int8, metric models (default da2-s)
 //     --depth-height N   depth network input height, multiple of 14 (default 392)
@@ -56,6 +56,7 @@
 #include "eval/depth_metrics.hpp"
 #include "eval/metrics.hpp"
 #include "features/matcher.hpp"
+#include "features/disk.hpp"
 #include "features/orb.hpp"
 #include "features/superpoint.hpp"
 #include "io/tum_dataset.hpp"
@@ -85,7 +86,7 @@ struct Options {
   std::string backend_matcher;  // empty = matcher
   int max_features = 1000;
   std::string depth = "sensor";
-  Device device = Device::DirectML;
+  Device device = gpuDevice();
   std::string depth_model = "da2-s";
   int depth_height = 392;
   double depth_edge = 0.0;
@@ -135,7 +136,8 @@ Options parseArgs(int argc, char** argv) {
     else if (arg == "--map-eval") o.map_eval = true;
     else throw std::invalid_argument("unknown option " + arg);
   }
-  if (o.features != "orb" && o.features != "superpoint") throw std::invalid_argument("--features: orb | superpoint");
+  if (o.features != "orb" && o.features != "superpoint" && o.features != "disk")
+    throw std::invalid_argument("--features: orb | superpoint | disk");
   if (o.depth != "sensor" && o.depth != "neural") throw std::invalid_argument("--depth: sensor | neural");
   if (o.max_features < 1) throw std::invalid_argument("--max-features must be positive");
   if (o.depth_align < 0.0 || o.depth_align > 1.0) throw std::invalid_argument("--depth-align: 0..1");
@@ -302,14 +304,19 @@ int run(const Options& opt) {
   // Feature extractor: chosen here, consumed by odometry as plain Features.
   std::optional<OrbExtractor> orb;
   std::optional<SuperPointExtractor> superpoint;
-  std::function<Features(const cv::Mat&)> extract;
+  std::optional<DiskExtractor> disk;
+  std::function<Features(const RgbdFrame&)> extract;
   if (opt.features == "orb") {
     orb.emplace(opt.max_features);
-    extract = [&](const cv::Mat& gray) { return orb->extract(gray); };
-  } else {
+    extract = [&](const RgbdFrame& f) { return orb->extract(f.gray); };
+  } else if (opt.features == "superpoint") {
     superpoint.emplace(opt.models / "superpoint.onnx", opt.device, image_size, opt.max_features);
     std::printf("SuperPoint model\n%s", superpoint->describe().c_str());
-    extract = [&](const cv::Mat& gray) { return superpoint->extract(gray); };
+    extract = [&](const RgbdFrame& f) { return superpoint->extract(f.gray); };
+  } else {
+    disk.emplace(opt.models / "disk.onnx", opt.device, image_size, opt.max_features);
+    std::printf("DISK model\n%s", disk->describe().c_str());
+    extract = [&](const RgbdFrame& f) { return disk->extract(f.color); };
   }
   std::optional<NeuralDepth> depth_net;
   if (opt.depth == "neural") {
@@ -401,8 +408,9 @@ int run(const Options& opt) {
     }
 
     Features features;
-    if (need_features) timed(extract_ms, [&] { features = extract(frame.gray); });
+    if (need_features) timed(extract_ms, [&] { features = extract(frame); });
     if (superpoint) feature_split.add(superpoint->lastTiming());
+    if (disk) feature_split.add(disk->lastTiming());
 
     TrackResult result;
     timed(track_ms, [&] { result = odometry.track(frame, features); });
@@ -628,8 +636,8 @@ int main(int argc, char** argv) {
     return run(parseArgs(argc, argv));
   } catch (const std::invalid_argument& e) {
     std::cerr << "error: " << e.what() << "\nusage: neuroslam_vo <tum_sequence_dir> [--out FILE] [--map FILE]"
-              << " [--features orb|superpoint] [--matcher ratio|lightglue] [--backend-matcher ratio|lightglue]"
-              << " [--max-features N] [--depth sensor|neural] [--device cpu|dml] [--threads N] [--models DIR]"
+              << " [--features orb|superpoint|disk] [--matcher ratio|lightglue] [--backend-matcher ratio|lightglue]"
+              << " [--max-features N] [--depth sensor|neural] [--device cpu|dml|cuda] [--threads N] [--models DIR]"
               << " [--depth-model NAME] [--depth-height N] [--depth-edge R] [--depth-align A] [--frame-to-frame] [--slam] [--ba-window N] [--no-loops]"
               << " [--icp off|refine|only] [--icp-method point|plane]"
               << " [--vocab FILE] [--metrics FILE] [--map-eval]\n";

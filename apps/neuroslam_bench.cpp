@@ -2,12 +2,12 @@
 // DirectML and FP32 / FP16 / INT8; with --depth-eval, the depth models'
 // accuracy over a sequence.
 //
-//   neuroslam_bench <tum_sequence_dir> [--models DIR] [--iterations N] [--only NAME,...] [--devices cpu,dml]
+//   neuroslam_bench <tum_sequence_dir> [--models DIR] [--iterations N] [--only NAME,...] [--devices cpu,dml,cuda]
 //                   [--threads N]
-//   neuroslam_bench <tum_sequence_dir> --depth-eval FILE.json [--depth-models NAME,...] [--device cpu|dml]
+//   neuroslam_bench <tum_sequence_dir> --depth-eval FILE.json [--depth-models NAME,...] [--device cpu|dml|cuda]
 //                   [--stride N] [--models DIR]
 //
-// Latency (default): superpoint, superpoint-fp16, superpoint-int8, lightglue
+// Latency (default): superpoint, superpoint-fp16, superpoint-int8, disk, lightglue
 // (static session pinned to the keypoint cap, as the apps use it; caps 1000,
 // 512 and 256), lightglue-dyn (dynamic shapes, cap 1000), depth-v2-s
 // (518x392 and 686x518), depth-v2-s-fp16, depth-v2-s-int8, depth-v2-b and
@@ -46,6 +46,7 @@
 #include "depth/neural_depth.hpp"
 #include "eval/depth_metrics.hpp"
 #include "features/matcher.hpp"
+#include "features/disk.hpp"
 #include "features/superpoint.hpp"
 #include "io/tum_dataset.hpp"
 #include "resource_usage.hpp"
@@ -186,11 +187,11 @@ int main(int argc, char** argv) {
     fs::path models = "models";
     fs::path depth_eval;
     std::string depth_models = "da2-s,da2-b,midas-s";
-    Device eval_device = Device::DirectML;
+    Device eval_device = gpuDevice();
     int stride = 10;
     int iterations = 50;
     std::string only;  // comma-separated model names; empty = all
-    std::string devices = ",cpu,dml,";
+    std::string devices = ",cpu,dml,cuda,";  // those in this build
     for (int i = 2; i < argc; ++i) {
       const std::string arg = argv[i];
       if (i + 1 >= argc) throw std::invalid_argument(arg + " needs a value");
@@ -217,7 +218,8 @@ int main(int argc, char** argv) {
     std::printf("%-15s %-4s %-9s  %8s  %8s %8s  %8s  %6s %6s   (ms, MB; %d iterations)\n", "model", "dev", "input",
                 "pre p50", "inf p50", "inf p95", "post p50", "ram", "gpu", iterations);
     std::printf("cpu threads per operator: %d (0 = ONNX Runtime default)\n", inferenceThreads());
-    for (const Device device : {Device::Cpu, Device::DirectML}) {
+    for (const Device device : {Device::Cpu, Device::DirectML, Device::Cuda}) {
+      if (!deviceInBuild(device)) continue;
       if (devices.find(std::string(",") + deviceName(device) + ",") == std::string::npos) continue;
       for (const auto& [name, file] : {std::pair{"superpoint", "superpoint.onnx"},
                                        std::pair{"superpoint-fp16", "superpoint_fp16.onnx"},
@@ -232,6 +234,18 @@ int main(int argc, char** argv) {
           });
         } catch (const Ort::Exception& e) {
           unsupported(name, device, e);
+        }
+      }
+      if (wanted("disk") && fs::exists(models / "disk.onnx")) {
+        const app::ResourceUsage before = app::sampleResourceUsage();
+        try {
+          DiskExtractor disk(models / "disk.onnx", device, frame.color.size());
+          bench("disk", device, frame.color.size(), iterations, before, [&] {
+            disk.extract(frame.color);
+            return disk.lastTiming();
+          });
+        } catch (const Ort::Exception& e) {
+          unsupported("disk", device, e);
         }
       }
       if (fs::exists(lightglue_model) && (wanted("lightglue") || wanted("lightglue-dyn"))) {
@@ -281,9 +295,9 @@ int main(int argc, char** argv) {
   } catch (const std::invalid_argument& e) {
     std::cerr << "error: " << e.what()
               << "\nusage: neuroslam_bench <tum_sequence_dir> [--models DIR] [--iterations N] [--only NAME,...]"
-                 " [--devices cpu,dml]\n"
+                 " [--devices cpu,dml,cuda]\n"
                  "       neuroslam_bench <tum_sequence_dir> --depth-eval FILE.json [--depth-models NAME,...]"
-                 " [--device cpu|dml] [--stride N]\n";
+                 " [--device cpu|dml|cuda] [--stride N]\n";
     return 2;
   } catch (const std::exception& e) {
     std::cerr << "error: " << e.what() << '\n';

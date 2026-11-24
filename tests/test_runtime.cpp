@@ -1,15 +1,20 @@
+#include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
+#include <opencv2/imgproc.hpp>
 
 #include "io/calibration.hpp"
 #include "runtime/bounded_queue.hpp"
+#include "runtime/frame_sources.hpp"
 #include "runtime/pipeline.hpp"
 
 using namespace neuroslam;
@@ -142,4 +147,88 @@ TEST(Calibration, ReadsOpenCvCalibrationFiles) {
   EXPECT_DOUBLE_EQ(calib.intrinsics.cy, 240);
   EXPECT_DOUBLE_EQ(calib.intrinsics.dist[4], 0.05);
   EXPECT_THROW(loadCameraCalibration(path), std::runtime_error);
+}
+
+namespace {
+
+// Frame i: a colour gradient and a white square at x = 20 + 8 i.
+cv::Mat syntheticVideoFrame(int i) {
+  cv::Mat frame(240, 320, CV_8UC3);
+  for (int y = 0; y < frame.rows; ++y) {
+    for (int x = 0; x < frame.cols; ++x) {
+      frame.at<cv::Vec3b>(y, x) = {static_cast<uchar>(20 * i), static_cast<uchar>(x / 2), static_cast<uchar>(y)};
+    }
+  }
+  cv::rectangle(frame, cv::Rect(20 + 8 * i, 60, 60, 60), cv::Scalar(255, 255, 255), cv::FILLED);
+  return frame;
+}
+
+std::filesystem::path writeSyntheticVideo(const std::string& name, int frames, double fps) {
+  const auto path = std::filesystem::temp_directory_path() / name;
+  cv::VideoWriter writer = openVideoWriter(path, fps, {320, 240});
+  for (int i = 0; i < frames; ++i) writer.write(syntheticVideoFrame(i));
+  writer.release();
+  return path;
+}
+
+}  // namespace
+
+TEST(VideoSource, ReadsBackEveryFrameOfMp4AndAviFiles) {
+  for (const char* name : {"neuroslam_test_video.mp4", "neuroslam_test_video.avi"}) {
+    SCOPED_TRACE(name);
+    const auto path = writeSyntheticVideo(name, 12, 10.0);
+    VideoOptions options;
+    options.realtime = false;
+    {
+      VideoSource source(path, options);
+      EXPECT_EQ(source.frameSize(), cv::Size(320, 240));
+      EXPECT_NEAR(source.fps(), 10.0, 1e-3);
+      std::uint64_t n = 0;
+      while (const auto frame = source.next()) {
+        ASSERT_LT(n, 12u);
+        EXPECT_EQ(frame->id, n);
+        EXPECT_NEAR(frame->timestamp, n / source.fps(), 1e-9);
+        EXPECT_EQ(frame->gray.type(), CV_8UC1);
+        EXPECT_TRUE(frame->depth.empty());
+        // The right frame: the square is where frame n put it.
+        const cv::Rect square = cv::boundingRect(frame->gray > 215);
+        EXPECT_NEAR(square.x, 20.0 + 8.0 * n, 2.0) << "frame " << n;
+        EXPECT_NEAR(square.width, 60.0, 4.0) << "frame " << n;
+        // Colours survive the lossy codecs: H.264 within 5 levels on average;
+        // Media Foundation decodes OpenCV's Motion JPEG 8-14 levels off.
+        cv::Mat diff;
+        cv::absdiff(frame->color, syntheticVideoFrame(static_cast<int>(n)), diff);
+        const cv::Scalar mean_diff = cv::mean(diff);
+        EXPECT_LT(std::max({mean_diff[0], mean_diff[1], mean_diff[2]}), 16.0) << "frame " << n;
+        ++n;
+      }
+      EXPECT_EQ(n, 12u);
+    }
+    std::filesystem::remove(path);
+  }
+}
+
+TEST(VideoSource, StopsAfterTheDurationAndUsesGivenTimestamps) {
+  const auto path = writeSyntheticVideo("neuroslam_test_video_ts.avi", 12, 10.0);
+  VideoOptions options;
+  options.realtime = false;
+  options.duration_s = 0.5;
+  for (int i = 0; i < 12; ++i) options.timestamps.push_back(1000.0 + 0.033 * i);
+  {
+    VideoSource source(path, options);
+    std::vector<double> timestamps;
+    while (const auto frame = source.next()) timestamps.push_back(frame->timestamp);
+    EXPECT_EQ(timestamps, std::vector<double>(options.timestamps.begin(), options.timestamps.begin() + 5));
+  }
+  options.duration_s = 0.0;
+  options.timestamps.resize(3);
+  {
+    VideoSource source(path, options);
+    for (int i = 0; i < 3; ++i) EXPECT_TRUE(source.next().has_value());
+    EXPECT_THROW(source.next(), std::runtime_error);  // a fourth frame without a timestamp
+  }
+  std::filesystem::remove(path);
+  EXPECT_THROW(VideoSource(path, options), std::runtime_error);
+  EXPECT_THROW(openVideoWriter(std::filesystem::temp_directory_path() / "neuroslam_test_video.mkv", 10.0, {320, 240}),
+               std::runtime_error);
 }

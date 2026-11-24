@@ -1,7 +1,14 @@
 # Downloads the Phase 3 binaries and models into third_party/ and models/.
 # Neither directory is committed to git. Safe to re-run: existing files are kept.
 #
-#   powershell -ExecutionPolicy Bypass -File scripts\fetch_deps.ps1
+#   powershell -ExecutionPolicy Bypass -File scripts\fetch_deps.ps1 [-Cuda]
+#
+# -Cuda also fetches what the CUDA build (CMake preset msvc-cuda) needs: the
+# ONNX Runtime CUDA package (172 MB) and NVIDIA's CUDA 12 runtime, cuBLAS,
+# cuFFT and cuDNN 9 DLLs from their PyPI wheels (about 1.5 GB to download,
+# 2.1 GB installed, NVIDIA license). Needs Python with pip.
+
+param([switch]$Cuda)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'  # Invoke-WebRequest is very slow with the progress bar on
@@ -41,6 +48,20 @@ New-Item -ItemType Directory -Force (Join-Path $Root 'third_party'), (Join-Path 
 Get-NuGetPackage 'Microsoft.ML.OnnxRuntime.DirectML' $OrtVersion (Join-Path $Root "third_party\onnxruntime-directml")
 Get-NuGetPackage 'Microsoft.AI.DirectML' $DirectMLVersion (Join-Path $Root "third_party\directml")
 
+if ($Cuda) {
+  # ONNX Runtime with the CUDA execution provider. Its onnxruntime_providers_cuda.dll
+  # imports CUDA 12 (cudart64_12, cublas64_12, cublasLt64_12, cufft64_11) and cuDNN 9.
+  Get-NuGetPackage 'Microsoft.ML.OnnxRuntime.Gpu.Windows' $OrtVersion (Join-Path $Root "third_party\onnxruntime-cuda")
+  $wheels = Join-Path $Root 'third_party\cuda-wheels'
+  if (-not (Test-Path $wheels)) {
+    Write-Host 'Fetching NVIDIA CUDA 12 runtime, cuBLAS, cuFFT and cuDNN 9 wheels'
+    python -I -m pip install --disable-pip-version-check --no-deps --only-binary=:all: --target $wheels `
+      nvidia-cuda-runtime-cu12==12.9.79 nvidia-cublas-cu12==12.9.2.10 nvidia-cufft-cu12==11.4.1.4 `
+      nvidia-cudnn-cu12==9.28.1.4
+    if ($LASTEXITCODE -ne 0) { Remove-Item -Recurse -Force $wheels; throw 'pip install of the NVIDIA wheels failed' }
+  }
+}
+
 # Depth Anything V2 Small, metric indoor head (Hypersim), dynamic input size. Apache-2.0.
 Get-Model 'depth_anything_v2_vits_indoor_dynamic.onnx' `
   'https://github.com/fabio-sim/Depth-Anything-ONNX/releases/download/v2.0.0/depth_anything_v2_vits_indoor_dynamic.onnx' `
@@ -63,6 +84,11 @@ Get-Model 'superpoint_lightglue_fused_cpu.onnx' `
 Get-Model 'depth_anything_v2_vitb_indoor_dynamic.onnx' `
   'https://github.com/fabio-sim/Depth-Anything-ONNX/releases/download/v2.0.0/depth_anything_v2_vitb_indoor_dynamic.onnx' `
   '23CFEE4C3F4C3DC0281A1B5BA9B9D6CC6009A7ED0D33B3BC0295BDDAE07C00C1'
+
+# DISK keypoints + descriptors (128-d), the third feature type. Same release as SuperPoint.
+Get-Model 'disk.onnx' `
+  'https://github.com/fabio-sim/LightGlue-ONNX/releases/download/v1.0.0/disk.onnx' `
+  'F02F18E254BD52D978981C715A4E7961F15AFAA23290379B9B357F6745DF12C4'
 
 # MiDaS v2.1 small (EfficientNet-Lite3), 256x256 input, relative inverse depth. MIT.
 Get-Model 'midas_v21_small.onnx' `

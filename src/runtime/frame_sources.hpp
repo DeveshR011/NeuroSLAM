@@ -2,7 +2,9 @@
 
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <optional>
+#include <vector>
 
 #include <opencv2/core.hpp>
 #include <opencv2/videoio.hpp>
@@ -64,5 +66,42 @@ class CameraSource {
   std::uint64_t emitted_ = 0;
   std::chrono::steady_clock::time_point start_;
 };
+
+struct VideoOptions {
+  double fps = 0.0;          // release rate; 0 = the file's frame rate
+  bool realtime = true;      // release frames at `fps`, like a camera; false = as fast as they decode
+  double duration_s = 0.0;   // stop after this much stream time; 0 = the whole file
+  // Frame i's timestamp, e.g. from the TUM sequence a video was recorded from;
+  // empty = i / fps. A video with more frames than timestamps is an error.
+  std::vector<double> timestamps;
+};
+
+/// Colour frames from a video file, read by whichever OpenCV backend opens it
+/// (on Windows, Media Foundation: MP4 with H.264, AVI with Motion JPEG and
+/// others). Frames have no depth.
+class VideoSource {
+ public:
+  /// Throws std::runtime_error if the file cannot be opened, or if it reports
+  /// no frame rate and `options.fps` is 0.
+  VideoSource(const std::filesystem::path& file, VideoOptions options);
+
+  std::optional<RgbdFrame> next();
+  cv::Size frameSize() const { return size_; }
+  double fps() const { return options_.fps; }
+  /// As the container reports it; may be approximate.
+  double reportedFrameCount() const;
+
+ private:
+  VideoOptions options_;
+  cv::VideoCapture capture_;
+  cv::Size size_;
+  std::uint64_t emitted_ = 0;
+  std::chrono::steady_clock::time_point start_;
+};
+
+/// Opens a video file for writing colour frames of `size` at `fps`: ".mp4" is
+/// H.264 through Media Foundation, ".avi" is Motion JPEG (OpenCV's own
+/// encoder). Throws std::runtime_error for other extensions or on failure.
+cv::VideoWriter openVideoWriter(const std::filesystem::path& file, double fps, cv::Size size);
 
 }  // namespace neuroslam

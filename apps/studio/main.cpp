@@ -2,7 +2,7 @@
 // telemetry, run controls, map export and session files.
 //
 // Scripted use (all optional):
-//   neuroslam_studio [--dataset DIR | --camera N --calib FILE] [--duration S] [--features orb|superpoint] [--matcher ratio|lightglue] [--depth sensor|neural]
+//   neuroslam_studio [--dataset DIR | --camera N --calib FILE] [--duration S] [--features orb|superpoint|disk] [--matcher ratio|lightglue] [--depth sensor|neural]
 //                    [--depth-model NAME] [--depth-align A] [--device cpu|dml] [--backend off|ba|loops] [--drop-frames] [--no-pacing]
 //                    [--models DIR] [--load-session FILE]
 //                    [--autorun] [--save-session FILE] [--export-map FILE.ply|.pcd]
@@ -89,7 +89,7 @@ int main(int argc, char** argv) {
   const QCommandLineOption calib(QStringLiteral("calib"), "Webcam calibration (OpenCV YAML).", "FILE");
   const QCommandLineOption duration(QStringLiteral("duration"), "Stop after S seconds of stream (0 = all / until"
                                     " stopped).", "S");
-  const QCommandLineOption features(QStringLiteral("features"), "orb | superpoint.", "NAME");
+  const QCommandLineOption features(QStringLiteral("features"), "orb | superpoint | disk.", "NAME");
   const QCommandLineOption matcher(QStringLiteral("matcher"), "ratio | lightglue (SuperPoint only).", "NAME");
   const QCommandLineOption depth(QStringLiteral("depth"), "sensor | neural.", "NAME");
   const QCommandLineOption depth_model(QStringLiteral("depth-model"), "da2-s | da2-b | da2-s-fp16 (neural depth).",

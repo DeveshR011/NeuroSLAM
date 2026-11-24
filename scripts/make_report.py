@@ -68,6 +68,11 @@ CONFIGS = {
     "odo_sp_net_fp16": ("SuperPoint + network depth (ViT-S FP16), odometry", "net"),
     "odo_sp_net_b": ("SuperPoint + network depth (ViT-B), odometry", "net"),
     "slam_sp_net_b": ("SuperPoint + network depth (ViT-B), BA + loops", "net"),
+    # Phase 11: DISK features, and the full RGB-only system on the CUDA build.
+    "odo_disk": ("DISK, odometry", "kinect"),
+    "slam_disk": ("DISK, BA + loops", "kinect"),
+    "slam_disk_net": ("DISK + network depth, BA + loops", "net"),
+    "slam_sp_net_cuda": ("Full RGB-only on CUDA instead of DirectML", "net"),
 }
 
 # Experiment 1c: each system with the ratio test (first, the baseline) and LightGlue.
@@ -113,6 +118,19 @@ DEPTH_GROUPS = [
     ("Odometry, network depth (Sim(3))", "ate_sim3_m",
      [("ViT-S", "odo_sp_net"), ("ViT-S, FP16", "odo_sp_net_fp16"), ("ViT-B", "odo_sp_net_b")]),
     ("BA + loops, network depth (Sim(3))", "ate_sim3_m", [("ViT-S", "slam_sp_net"), ("ViT-B", "slam_sp_net_b")]),
+]
+
+# Experiment 1e (Phase 11): DISK features (ratio test), against SuperPoint (the baseline) and ORB.
+DISK_GROUPS = [
+    ("Odometry, Kinect depth (SE(3))", "ate_m", [("SuperPoint", "odo_sp"), ("ORB", "odo_orb"), ("DISK", "odo_disk")]),
+    ("BA + loops, Kinect depth (SE(3))", "ate_m", [("SuperPoint", "slam_sp"), ("DISK", "slam_disk")]),
+    ("BA + loops, network depth (Sim(3))", "ate_sim3_m",
+     [("SuperPoint", "slam_sp_net"), ("ORB", "slam_orb_net"), ("DISK", "slam_disk_net")]),
+]
+
+# Experiment 3d (Phase 11): the full RGB-only system with each GPU execution provider.
+CUDA_GROUPS = [
+    ("Full RGB-only, BA + loops (Sim(3))", "ate_sim3_m", [("DirectML", "slam_sp_net"), ("CUDA", "slam_sp_net_cuda")]),
 ]
 
 # Experiment 2c: depth models in the per-sequence evaluations (file, model) and their row labels.
@@ -215,13 +233,13 @@ def exp1_table(data):
     return table(header, rows)
 
 
-def exp1c_table(data):
+def exp1c_table(data, systems=(("odo_orb", "ORB + ratio test"), ("odo_sp", "SuperPoint + ratio test"),
+                               ("odo_sp_lg", "SuperPoint + LightGlue"))):
     header = ["Sequence", "Features + matcher", "Correspondences / frame", "Inliers / frame", "Inlier share",
               "ATE SE(3)", "RPE trans / rot (per s)", "Tracking p50 / p95"]
     rows = []
     for seq in SEQUENCES:
-        for cfg, name in [("odo_orb", "ORB + ratio test"), ("odo_sp", "SuperPoint + ratio test"),
-                          ("odo_sp_lg", "SuperPoint + LightGlue")]:
+        for cfg, name in systems:
             m = data.get((seq, cfg))
             if not m:
                 continue
@@ -462,6 +480,35 @@ def threads_table():
     return table(header, rows)
 
 
+def gpu_table():
+    """Experiment 3d: bench_gpu.log, one bench process per model and device (DirectML and CUDA builds)."""
+    log = RESULTS / "bench_gpu.log"
+    if not log.exists():
+        return "_bench_gpu.log missing_"
+    row = re.compile(r"^(\S+)\s+(dml|cuda)\s+(\d+x\d+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+(\S+)\s+(\S+)")
+    unsupported = re.compile(r"^(\S+)\s+(dml|cuda)\s+unsupported")
+    # A model's k-th row on one device pairs with its k-th row on the other. LightGlue's input is the keypoint
+    # count of each image, which differs by a keypoint or two between the devices' SuperPoint.
+    found, models, count = {}, {}, {}
+    for line in log.read_text(encoding="utf-8").splitlines():
+        g = row.match(line) or unsupported.match(line)
+        if not g:
+            continue
+        k = count[(g[1], g[2])] = count.get((g[1], g[2]), -1) + 1
+        found[(g[1], k, g[2])] = (g[3], float(g[5]), float(g[6]), g[9]) if g.re is row else None
+        models.setdefault((g[1], k), None)
+    header = ["Model", "Input", "DirectML p50 / p95", "CUDA p50 / p95", "CUDA / DirectML (p50)",
+              "DirectML GPU memory", "CUDA GPU memory"]
+    rows = []
+    for model, k in models:
+        dml, cuda = found.get((model, k, "dml")), found.get((model, k, "cuda"))
+        sizes = list(dict.fromkeys(r[0] for r in (dml, cuda) if r))
+        cells = [f"{r[1]:.1f} / {r[2]:.1f} ms" if r else "unsupported" for r in (dml, cuda)]
+        ratio = f"{cuda[1] / dml[1]:.2f}×" if dml and cuda else "–"
+        rows.append([model, " / ".join(sizes) or "–"] + cells + [ratio] + [f"{r[3]} MB" if r else "–" for r in (dml, cuda)])
+    return table(header, rows)
+
+
 def ablation_table(data, full, rows_spec, metric):
     header = ["Configuration"] + [SEQ_LABEL[s] for s in SEQUENCES] + ["Mean", "Change vs full"]
     key = "ate_sim3_m" if metric == "sim3" else "ate_m"
@@ -481,7 +528,8 @@ def map_table(data):
     for seq in SEQUENCES:
         for cfg, system in [("slam_sp_edge", "RGB-D (SE(3))"), ("slam_sp_edge_icp", "RGB-D + ICP (SE(3))"),
                             ("slam_sp_net", "RGB-only (Sim(3))"), ("slam_sp_lg_net", "RGB-only + LightGlue (Sim(3))"),
-                            ("slam_sp_net_b", "RGB-only, ViT-B depth (Sim(3))")]:
+                            ("slam_sp_net_b", "RGB-only, ViT-B depth (Sim(3))"),
+                            ("slam_disk_net", "RGB-only, DISK (Sim(3))")]:
             m = data.get((seq, cfg))
             if not m or "map" not in m:
                 continue
@@ -502,7 +550,7 @@ def loop_table(data):
     rows = []
     for cfg in ["slam_sp_edge", "slam_orb_edge", "slam_sp", "slam_sp_lgt", "slam_sp_lgb", "slam_sp_lg", "slam_sp_512",
                 "slam_sp_lg_512", "slam_sp_edge_icp", "slam_sp_net", "slam_orb_net", "slam_sp_lg_net", "slam_sp_net_a05",
-                "slam_sp_net_a1", "slam_sp_net_b"]:
+                "slam_sp_net_a1", "slam_sp_net_b", "slam_disk", "slam_disk_net", "slam_sp_net_cuda"]:
         cells = []
         for seq in SEQUENCES:
             m = data.get((seq, cfg))
@@ -584,14 +632,18 @@ SHORT = {
     "odo_orb_icp": "ORB+ICP odo", "odo_orb_icp_point": "ORB+ICP(pt) odo", "odo_sp_icp": "SP+ICP odo",
     "odo_icp": "ICP-only odo", "odo_icp_point": "ICP-only(pt) odo", "slam_sp_edge_icp": "SP+edge+ICP full",
     "odo_sp_net_fp16": "SP+net FP16 odo", "odo_sp_net_b": "SP+net-B odo", "slam_sp_net_b": "SP+net-B full",
+    "odo_disk": "DISK odo", "slam_disk": "DISK full", "slam_disk_net": "DISK+net full",
+    "slam_sp_net_cuda": "SP+net full CUDA",
 }
 # Variants shown only in their experiment's table; in the scatter they would sit on other points.
 SCATTER_SKIP = {"slam_sp_lgt", "slam_sp_lgb", "odo_sp_512", "slam_sp_512",
                 "odo_sp_net_a05", "odo_sp_net_a1", "slam_sp_net_a05", "slam_sp_net_a1",
                 "odo_orb_icp_point", "odo_sp_icp", "odo_icp", "odo_icp_point", "slam_sp_edge_icp",
-                "odo_sp_net_fp16", "odo_sp_net_b"}
+                "odo_sp_net_fp16", "odo_sp_net_b", "slam_sp_net_cuda"}
 # Points that land on top of each other in the scatter get their labels pushed apart.
-LABEL_OFFSET = {"ORB odo": (0, 8, "center"), "ORB+edge odo": (-18, -16, "center"), "SP full": (-6, -12, "right")}
+LABEL_OFFSET = {"ORB odo": (0, 8, "center"), "ORB+edge odo": (-18, -16, "center"), "SP full": (-6, -12, "right"),
+                "SP512+LG full": (6, -12, "left"), "SP+LG+net full": (-6, -12, "right"),
+                "SP+net-B full": (-6, -3, "right")}
 
 
 def figure_latency_accuracy(data, path):
@@ -715,6 +767,18 @@ The keyframe rule (a new keyframe below 150 inliers) is unchanged.
 
 {matcher_table(data, CAP_GROUPS, "Matcher, keypoints", "ratio test, 1000")}
 
+### Experiment 1e (Phase 11): DISK features
+DISK (`--features disk`, `models/disk.onnx`) finds keypoints and 128-d float descriptors on the colour
+image. As with SuperPoint, the 1000 strongest are matched with the ratio test; there is no LightGlue for
+DISK here. Its loop-closure vocabulary (`models/vocab_disk.bin`) was trained on fr1/xyz like the others.
+"Change vs SuperPoint" is the geometric mean over sequences of ATE / ATE(SuperPoint) − 1.
+
+{matcher_table(data, DISK_GROUPS, "Features", "SuperPoint", "System")}
+
+Odometry with Kinect depth, per sequence, as in Experiment 1c.
+
+{exp1c_table(data, [("odo_orb", "ORB"), ("odo_sp", "SuperPoint"), ("odo_disk", "DISK")])}
+
 ### Experiment 2: Network depth vs Kinect (Depth Anything V2-S metric indoor, 518×392)
 Depth scores are the mean over all frames of each sequence; "scaled" is after
 one median scale factor per frame. The ATE columns are RGB-only odometry.
@@ -799,6 +863,19 @@ calls on the first fr1/desk frame. The laptop's i7-13700HX has 8 performance and
 (24 hardware threads).
 
 {threads_table()}
+
+### Experiment 3d (Phase 11): DirectML vs CUDA
+The CUDA build (CMake preset `msvc-cuda`, `fetch_deps.ps1 -Cuda`) uses ONNX Runtime 1.24.4's CUDA execution
+provider with CUDA 12.9 and cuDNN 9.28 and ONNX Runtime's default CUDA options. One `neuroslam_bench`
+process per model and device (`bench_gpu.log`), 50 timed calls on the first fr1/desk frame, both builds in
+one session on the laptop's RTX 4050 Laptop GPU (6 GB). "GPU memory" is the process's growth of dedicated +
+shared video memory.
+
+{gpu_table()}
+
+The full RGB-only system on each (the DirectML runs are Experiment 1's, from an earlier session):
+
+{matcher_table(data, CUDA_GROUPS, "Execution provider", "DirectML", "System")}
 
 ### Experiment 4 (Phase 10): ICP on the depth images (Kinect depth, ATE SE(3), cm)
 `--icp refine` refines each PnP pose by ICP of the frame's depth against its keyframe's; `--icp only` drops

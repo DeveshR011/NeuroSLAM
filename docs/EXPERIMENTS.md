@@ -4,9 +4,10 @@ Phase 7 reruns Experiments 1–3 from the roadmap on four TUM RGB-D sequences an
 ablations. There are 13 configurations × 4 sequences = 52 runs, plus a CPU vs GPU model benchmark.
 Phase 8 adds ten LightGlue and keypoint-cap configurations under the same protocol (Experiments 1c and 1d), and
 Phase 9 four network-depth scale-alignment configurations (Experiment 2b), and Phase 10 nine ICP and
-depth-network configurations (Experiments 2c and 4), for 144 runs in total. Phase 10 also scores each depth
-network against the Kinect on every sequence (Experiment 2c), and benchmarks FP32, FP16 and INT8 (Experiment 3b)
-and the CPU thread count (Experiment 3c).
+depth-network configurations (Experiments 2c and 4), and Phase 11 four DISK and CUDA configurations (Experiments 1e
+and 3d), for 160 runs in total. Phase 10 also scores each depth network against the Kinect on every sequence
+(Experiment 2c), and benchmarks FP32, FP16 and INT8 (Experiment 3b) and the CPU thread count (Experiment 3c).
+Phase 11 benchmarks DirectML against CUDA (Experiment 3d).
 Everything below the generated marker is produced by `scripts/make_report.py` from the JSON files
 that `scripts/run_experiments.py` writes. Those files and the benchmark logs are committed in
 `results/phase7/`, so the report can be rebuilt without the datasets. The protocol is ADR-016 in
@@ -15,9 +16,9 @@ that `scripts/run_experiments.py` writes. Those files and the benchmark logs are
 **Setup.**
 - Sequences: fr1/xyz, fr1/desk, fr2/xyz and fr3/long_office_household ("fr3/office").
 - Calibration: TUM factory calibration, picked from the folder name. Depth factor 5000 for every sequence.
-- Timestamps associated within 20 ms; ORB/SuperPoint capped at 1000 features (512 in Experiment 1d).
+- Timestamps associated within 20 ms; ORB, SuperPoint and DISK capped at 1000 features (512 in Experiment 1d).
 - Loop-closure vocabularies trained on fr1/xyz, so the other three sequences are unseen by them.
-- Hardware: RTX 4050 Laptop through DirectML. Release build, one run per cell.
+- Hardware: RTX 4050 Laptop through DirectML (CUDA where Experiment 3d says so). Release build, one run per cell.
 - No run lost tracking, including the ICP-only runs.
 
 ## Findings
@@ -25,7 +26,7 @@ that `scripts/run_experiments.py` writes. Those files and the benchmark logs are
 1. **Loop closure is the largest single contributor.**
    - Removing it raises RGB-D ATE by 99% (geometric mean over sequences) and RGB-only ATE by 52%.
    - fr1/desk goes from 1.69 to 6.64 cm and fr3/office from 2.11 to 4.83 cm.
-   - With Kinect depth, every accepted loop agreed with ground truth to within 4.8 cm and 3° (6.7 cm with LightGlue). That includes the three sequences the vocabulary never saw. The one exception is LightGlue verifying loops behind ratio-test tracking, which accepted 3 wrong loops on fr3/office (finding 8).
+   - With Kinect depth, every accepted loop agreed with ground truth to within 4.8 cm and 3° (6.7 cm with LightGlue). That includes the three sequences the vocabulary never saw. The exceptions are LightGlue verifying loops behind ratio-test tracking, which accepted 3 wrong loops on fr3/office (finding 8), and DISK, which accepted one there (finding 13).
    - The whole backend (BA + loops) takes RGB-D odometry from 5.96 to 1.63 cm mean.
    - On fr2/xyz, slow motion with 1.7 cm odometry error, it changes nothing measurable.
 2. **Learned features pay off in the full system, not in odometry.**
@@ -75,7 +76,7 @@ that `scripts/run_experiments.py` writes. Those files and the benchmark logs are
      - LightGlue everywhere: −1% (1.58 → 1.57 cm mean). LightGlue in tracking only: +11% (1.80 cm). LightGlue in the backend only: +11% (1.77 cm). The +11% results are within single-run noise.
      - The backend already removes most of what a better matcher fixes in tracking.
      - LightGlue verification accepts more loops (fr1/desk 20 → 29, fr3/office 28 → 45). With LightGlue everywhere none was wrong: all within 6.7 cm and 2.0° of ground truth.
-     - **LightGlue in the backend only accepted 3 wrong loops** on fr3/office, up to 16.3 cm and 4.2° off: the only wrong loops in any Kinect-depth run. It accepted 51 loops there, against 28 with the ratio test.
+     - **LightGlue in the backend only accepted 3 wrong loops** on fr3/office, up to 16.3 cm and 4.2° off: the only wrong loops in any Kinect-depth run until DISK's one (finding 13). It accepted 51 loops there, against 28 with the ratio test.
        - LightGlue finds more PnP inliers on a loop candidate, so the 50-inlier acceptance threshold, set with the ratio test, lets more through.
        - The robust pose graph limited the damage (fr3/office 2.23 instead of 1.92 cm), but LightGlue needs a stricter threshold before it is safe for loop verification.
    - **512 keypoints instead of 1000 (Experiment 1d).**
@@ -149,6 +150,35 @@ that `scripts/run_experiments.py` writes. Those files and the benchmark logs are
      - These numbers come from one session. Its default timings match the Phase 7 benchmark (846 ms for Depth Anything), while the Experiment 3b session ran the default at 207 ms.
    - **Verdict:** FP32 stays the default. FP16 SuperPoint on DirectML is the only faster variant; only `neuroslam_bench` loads it so far. For Depth Anything on the CPU, `--threads 8` halved the time in this session.
 
+13. **DISK (Phase 11) gives the cleanest matches but not a better full system.**
+   - DISK runs through ONNX Runtime with the same 1000-keypoint cap and ratio test as SuperPoint (Experiment 1e).
+   - **Odometry, Kinect depth:** −18% against SuperPoint (mean 6.88 → 5.53 cm), about as good as ORB (−19%). fr1/xyz goes from 6.88 to 3.82 cm, fr1/desk from 8.95 to 7.03 cm and fr3/office from 10.19 to 9.63 cm. fr2/xyz is 1.66 instead of 1.51 cm.
+   - **Matches:** 4–40% more correspondences than SuperPoint, and an inlier share of 85–93% (SuperPoint 67–78%, ORB 83–89%). Its translational RPE is the lowest of the three extractors on every sequence (fr1/xyz: 1.91 cm/s, against 2.33 for SuperPoint and 3.04 for ORB).
+   - **Full RGB-D system:** +19% (1.58 → 2.09 cm mean).
+     - The whole difference is fr3/office (1.92 → 3.94 cm), where DISK accepted one loop 17.4 cm off. On the other three sequences it is within 0.11 cm of SuperPoint.
+     - This is the second feature set, after LightGlue in the backend (finding 8), whose loops passed the 50-inlier acceptance threshold set with SuperPoint's ratio test while being wrong. DISK finds 521 inliers per frame on fr3/office against SuperPoint's 310. That the threshold is too loose for it is a likely reason, not a tested one.
+   - **Full RGB-only system:** +7% (8.62 → 8.92 cm), at 164 instead of 90 ms per frame.
+   - **Cost:** DISK's inference takes 54–71 ms p50 in the runs, against SuperPoint's 12 ms, and 1.16 instead of 0.40 GB of GPU memory. On the CPU it takes about 1.4 s. Odometry runs at 68 instead of 21 ms per frame.
+   - **Verdict:** SuperPoint stays the default. For odometry without a backend, SuperPoint with LightGlue at 512 keypoints is still better and faster (5.11 cm at 39 ms per frame; finding 8).
+
+14. **CUDA (Phase 11) speeds up the depth network, not the keypoint models.**
+   - The CUDA build runs ONNX Runtime's CUDA execution provider with its default options (Experiment 3d, one session, one process per model and provider).
+   - **Depth Anything** runs 1.7–2× faster than on DirectML: V2-S 22.9 vs 38.7 ms at 518×392 and 51 vs 104 ms at 686×518; V2-B 56 vs 99 ms.
+   - **FP16 Depth Anything** takes 14.9 ms on CUDA, against 378 ms on DirectML. The FP16 slowdown of finding 12 is therefore specific to DirectML.
+   - **SuperPoint** is 1.7× slower on CUDA (16.4 vs 9.6 ms), and FP16 SuperPoint 2.9× slower (12.8 vs 4.4 ms). DISK and LightGlue at 512 or more keypoints take about the same time on both. Why was not investigated.
+   - **GPU memory:** the CUDA process grows more than the DirectML one for SuperPoint (690 vs 404 MB) and Depth Anything V2-S at 518×392 (676 vs 408 MB). It grows less for LightGlue (152–222 vs 235–349 MB) and V2-S at 686×518 (530 vs 805 MB).
+   - **Full RGB-only system:** mean Sim(3) ATE 8.70 cm against 8.62 cm on DirectML (−2% as a geometric mean), the same within single-run noise.
+     - Its time per frame (104 vs 90 ms) comes from a different session from the DirectML runs.
+     - In that session the depth network took 22–35 ms p50 and SuperPoint 15–24 ms (DirectML: 34 and 10–11 ms).
+     - The CPU-only stages were also slower in that session: tracking by about 35% and BA by 4–11%.
+   - **Verdict:** DirectML stays the default build: it runs on any DirectX 12 GPU and needs 200 MB of downloads instead of 1.7 GB. On an NVIDIA GPU, CUDA is the faster choice for the depth network and the only one where FP16 depth pays off.
+
+15. **Video input (Phase 11) tracks like the image sequence.**
+   - fr1/xyz was recorded with `neuroslam_run --record` to a 30 MB H.264 MP4 and replayed with `--tum-timing`, which gives the video the sequence's timestamps, calibration and ground truth.
+   - With ORB, network depth and BA + loops in the threaded runtime, Sim(3) ATE is 2.50 cm from the video and 2.35 cm from the PNGs, with 110 vs 111 keyframes and 46 vs 47 loops.
+   - On the PNGs, the threaded runtime gives exactly the result of `neuroslam_vo` for the same configuration (2.35 cm, Experiment 1e).
+   - Odometry alone differs more (4.81 cm from the video, 6.70 cm from the PNGs). Single runs move about this much from small numerical changes (finding 12).
+
 **Caveats.**
 - Each cell is a single run. Phase 1 measured run-to-run changes of up to about 0.7 cm on fr1/xyz. The findings above rest on effects that are large or consistent across sequences, not on single sub-centimetre differences.
 - The map reference uses Kinect depth, so it shares the sensor's noise and the fr2 scale bias. For RGB-D maps the score mostly measures pose quality, not absolute geometry.
@@ -156,7 +186,7 @@ that `scripts/run_experiments.py` writes. Those files and the benchmark logs are
 - CPU timings differ between sessions on this laptop: the Phase 10 benchmark's CPU was 2.5–4× faster than Phase 7's for the same models, while the GPU times agreed within 4%. Compare CPU times within one table.
 
 <!-- BEGIN GENERATED -->
-_Generated by `scripts/make_report.py` from `results/phase7/` (144 runs). Frames per sequence:
+_Generated by `scripts/make_report.py` from `results/phase7/` (160 runs). Frames per sequence:
 fr1/xyz 792, fr1/desk 573, fr2/xyz 3615, fr3/office 2488._
 
 ### Results table (ATE RMSE in cm, one run per cell)
@@ -202,6 +232,10 @@ processing time without disk loading, averaged over the sequences.
 | SuperPoint + network depth (ViT-S FP16), odometry | Sim(3) | 4.59 | 14.07 | 4.00 | 63.41 | 21.52 | 318.6 |
 | SuperPoint + network depth (ViT-B), odometry | Sim(3) | 4.20 | 10.89 | 3.73 | 60.35 | 19.79 | 126.8 |
 | SuperPoint + network depth (ViT-B), BA + loops | Sim(3) | 1.41 | 4.16 | 2.46 | 19.33 | 6.84 | 158.7 |
+| DISK, odometry | SE(3) | 3.82 | 7.03 | 1.66 | 9.63 | 5.53 | 68.0 |
+| DISK, BA + loops | SE(3) | 1.13 | 1.79 | 1.50 | 3.94 | 2.09 | 80.1 |
+| DISK + network depth, BA + loops | Sim(3) | 2.36 | 6.88 | 4.14 | 22.31 | 8.92 | 163.9 |
+| Full RGB-only on CUDA instead of DirectML | Sim(3) | 1.86 | 6.02 | 4.21 | 22.71 | 8.70 | 104.0 |
 
 ![ATE by configuration and sequence](figures/ablation_ate.png)
 
@@ -282,6 +316,40 @@ The keyframe rule (a new keyframe below 150 inliers) is unchanged.
 |  | ratio test, 512 | 1.11 | 1.94 | 1.53 | 2.18 | 1.69 | +5% | 38.8 | 531 |
 |  | LightGlue, 1000 | 1.18 | 1.65 | 1.51 | 1.96 | 1.57 | -1% | 103.2 | 450 |
 |  | LightGlue, 512 | 1.10 | 1.83 | 1.48 | 2.01 | 1.61 | +1% | 69.6 | 487 |
+
+### Experiment 1e (Phase 11): DISK features
+DISK (`--features disk`, `models/disk.onnx`) finds keypoints and 128-d float descriptors on the colour
+image. As with SuperPoint, the 1000 strongest are matched with the ratio test; there is no LightGlue for
+DISK here. Its loop-closure vocabulary (`models/vocab_disk.bin`) was trained on fr1/xyz like the others.
+"Change vs SuperPoint" is the geometric mean over sequences of ATE / ATE(SuperPoint) − 1.
+
+| System | Features | fr1/xyz | fr1/desk | fr2/xyz | fr3/office | Mean | Change vs SuperPoint | ms / frame | Keyframes (all sequences) |
+|---|---|---|---|---|---|---|---|---|---|
+| Odometry, Kinect depth (SE(3)) | SuperPoint | 6.88 | 8.95 | 1.51 | 10.19 | 6.88 | – | 21.1 | 485 |
+|  | ORB | 3.42 | 5.00 | 1.42 | 16.96 | 6.70 | -19% | 10.9 | 457 |
+|  | DISK | 3.82 | 7.03 | 1.66 | 9.63 | 5.53 | -18% | 68.0 | 453 |
+| BA + loops, Kinect depth (SE(3)) | SuperPoint | 1.21 | 1.68 | 1.50 | 1.92 | 1.58 | – | 38.7 | 485 |
+|  | DISK | 1.13 | 1.79 | 1.50 | 3.94 | 2.09 | +19% | 80.1 | 453 |
+| BA + loops, network depth (Sim(3)) | SuperPoint | 1.72 | 7.27 | 4.33 | 21.15 | 8.62 | – | 90.4 | 635 |
+|  | ORB | 2.35 | 12.20 | 3.39 | 17.02 | 8.74 | +9% | 67.0 | 635 |
+|  | DISK | 2.36 | 6.88 | 4.14 | 22.31 | 8.92 | +7% | 163.9 | 637 |
+
+Odometry with Kinect depth, per sequence, as in Experiment 1c.
+
+| Sequence | Features + matcher | Correspondences / frame | Inliers / frame | Inlier share | ATE SE(3) | RPE trans / rot (per s) | Tracking p50 / p95 |
+|---|---|---|---|---|---|---|---|
+| fr1/xyz | ORB | 424 | 359 | 85% | 3.42 cm | 3.04 cm / 1.63° | 3.5 / 5.6 ms |
+| fr1/xyz | SuperPoint | 526 | 370 | 70% | 6.88 cm | 2.33 cm / 1.34° | 9.6 / 18.5 ms |
+| fr1/xyz | DISK | 586 | 521 | 89% | 3.82 cm | 1.91 cm / 1.16° | 5.2 / 7.7 ms |
+| fr1/desk | ORB | 398 | 331 | 83% | 5.00 cm | 4.58 cm / 2.50° | 3.6 / 6.6 ms |
+| fr1/desk | SuperPoint | 475 | 320 | 67% | 8.95 cm | 3.28 cm / 1.82° | 9.9 / 19.2 ms |
+| fr1/desk | DISK | 494 | 420 | 85% | 7.03 cm | 3.11 cm / 1.84° | 5.3 / 8.3 ms |
+| fr2/xyz | ORB | 461 | 409 | 89% | 1.42 cm | 0.49 cm / 0.33° | 3.3 / 4.3 ms |
+| fr2/xyz | SuperPoint | 500 | 388 | 78% | 1.51 cm | 0.49 cm / 0.32° | 8.4 / 10.2 ms |
+| fr2/xyz | DISK | 528 | 492 | 93% | 1.66 cm | 0.43 cm / 0.31° | 5.2 / 7.8 ms |
+| fr3/office | ORB | 525 | 464 | 88% | 16.96 cm | 1.56 cm / 0.63° | 3.3 / 4.0 ms |
+| fr3/office | SuperPoint | 419 | 310 | 74% | 10.19 cm | 1.44 cm / 0.65° | 5.2 / 8.9 ms |
+| fr3/office | DISK | 587 | 521 | 89% | 9.63 cm | 1.26 cm / 0.54° | 6.1 / 8.6 ms |
 
 ### Experiment 2: Network depth vs Kinect (Depth Anything V2-S metric indoor, 518×392)
 Depth scores are the mean over all frames of each sequence; "scaled" is after
@@ -437,6 +505,33 @@ calls on the first fr1/desk frame. The laptop's i7-13700HX has 8 performance and
 | 16 | 99.8 / 102.8 ms | 835.5 / 872.2 ms |
 | default (0) | 102.8 / 109.0 ms | 846.6 / 887.9 ms |
 
+### Experiment 3d (Phase 11): DirectML vs CUDA
+The CUDA build (CMake preset `msvc-cuda`, `fetch_deps.ps1 -Cuda`) uses ONNX Runtime 1.24.4's CUDA execution
+provider with CUDA 12.9 and cuDNN 9.28 and ONNX Runtime's default CUDA options. One `neuroslam_bench`
+process per model and device (`bench_gpu.log`), 50 timed calls on the first fr1/desk frame, both builds in
+one session on the laptop's RTX 4050 Laptop GPU (6 GB). "GPU memory" is the process's growth of dedicated +
+shared video memory.
+
+| Model | Input | DirectML p50 / p95 | CUDA p50 / p95 | CUDA / DirectML (p50) | DirectML GPU memory | CUDA GPU memory |
+|---|---|---|---|---|---|---|
+| superpoint | 640x480 | 9.6 / 11.5 ms | 16.4 / 21.2 ms | 1.71× | 404 MB | 690 MB |
+| superpoint-fp16 | 640x480 | 4.4 / 5.9 ms | 12.8 / 16.1 ms | 2.90× | 259 MB | 690 MB |
+| disk | 640x480 | 58.2 / 64.4 ms | 60.0 / 77.6 ms | 1.03× | 1158 MB | 1200 MB |
+| lightglue | 834x892 / 833x891 | 41.7 / 46.3 ms | 39.6 / 50.0 ms | 0.95× | 349 MB | 222 MB |
+| lightglue | 512x512 | 16.4 / 18.3 ms | 17.0 / 18.5 ms | 1.04× | 285 MB | 216 MB |
+| lightglue | 256x256 | 8.1 / 9.2 ms | 13.3 / 15.3 ms | 1.64× | 235 MB | 152 MB |
+| depth-v2-s | 518x392 | 38.7 / 44.9 ms | 22.9 / 29.6 ms | 0.59× | 408 MB | 676 MB |
+| depth-v2-s | 686x518 | 103.9 / 112.4 ms | 51.4 / 66.4 ms | 0.49× | 805 MB | 530 MB |
+| depth-v2-s-fp16 | 518x392 | 378.0 / 471.4 ms | 14.9 / 17.3 ms | 0.04× | 259 MB | 424 MB |
+| depth-v2-b | 518x392 | 98.8 / 111.8 ms | 56.3 / 72.6 ms | 0.57× | 1109 MB | 1198 MB |
+
+The full RGB-only system on each (the DirectML runs are Experiment 1's, from an earlier session):
+
+| System | Execution provider | fr1/xyz | fr1/desk | fr2/xyz | fr3/office | Mean | Change vs DirectML | ms / frame | Keyframes (all sequences) |
+|---|---|---|---|---|---|---|---|---|---|
+| Full RGB-only, BA + loops (Sim(3)) | DirectML | 1.72 | 7.27 | 4.33 | 21.15 | 8.62 | – | 90.4 | 635 |
+|  | CUDA | 1.86 | 6.02 | 4.21 | 22.71 | 8.70 | -2% | 104.0 | 640 |
+
 ### Experiment 4 (Phase 10): ICP on the depth images (Kinect depth, ATE SE(3), cm)
 `--icp refine` refines each PnP pose by ICP of the frame's depth against its keyframe's; `--icp only` drops
 feature matching and starts ICP from a constant-velocity guess. Both clouds are the depth sampled every 4
@@ -531,6 +626,10 @@ count many times), so compare the two filtered rows with each other.
 | fr1/xyz | RGB-only, ViT-B depth (Sim(3)) | 1 cm voxel grid | 706,453 | 5.07 cm | 12.44 cm | 35.38% | 84.1% |
 | fr1/xyz | RGB-only, ViT-B depth (Sim(3)) | voxel + statistical outlier removal | 672,492 | 4.68 cm | 11.31 cm | 33.38% | 77.0% |
 | fr1/xyz | RGB-only, ViT-B depth (Sim(3)) | voxel + radius outlier removal | 688,854 | 4.85 cm | 11.78 cm | 34.30% | 79.3% |
+| fr1/xyz | RGB-only, DISK (Sim(3)) | no filtering | 1,958,469 | 5.06 cm | 11.67 cm | 37.46% | 71.2% |
+| fr1/xyz | RGB-only, DISK (Sim(3)) | 1 cm voxel grid | 1,126,056 | 5.79 cm | 14.11 cm | 40.95% | 71.2% |
+| fr1/xyz | RGB-only, DISK (Sim(3)) | voxel + statistical outlier removal | 1,066,663 | 5.47 cm | 13.20 cm | 39.36% | 66.3% |
+| fr1/xyz | RGB-only, DISK (Sim(3)) | voxel + radius outlier removal | 1,101,648 | 5.63 cm | 13.66 cm | 40.19% | 68.8% |
 | fr1/desk | RGB-D (SE(3)) | no filtering | 1,598,571 | 0.72 cm | 1.26 cm | 0.19% | 97.9% |
 | fr1/desk | RGB-D (SE(3)) | 1 cm voxel grid | 518,068 | 1.01 cm | 1.94 cm | 0.59% | 97.9% |
 | fr1/desk | RGB-D (SE(3)) | voxel + statistical outlier removal | 496,058 | 0.94 cm | 1.77 cm | 0.20% | 96.1% |
@@ -548,6 +647,10 @@ count many times), so compare the two filtered rows with each other.
 | fr1/desk | RGB-only, ViT-B depth (Sim(3)) | 1 cm voxel grid | 1,474,949 | 6.44 cm | 19.79 cm | 33.94% | 67.7% |
 | fr1/desk | RGB-only, ViT-B depth (Sim(3)) | voxel + statistical outlier removal | 1,409,948 | 5.91 cm | 18.43 cm | 31.85% | 63.0% |
 | fr1/desk | RGB-only, ViT-B depth (Sim(3)) | voxel + radius outlier removal | 1,455,122 | 6.25 cm | 19.37 cm | 33.30% | 65.8% |
+| fr1/desk | RGB-only, DISK (Sim(3)) | no filtering | 2,802,413 | 9.95 cm | 21.89 cm | 63.22% | 43.6% |
+| fr1/desk | RGB-only, DISK (Sim(3)) | 1 cm voxel grid | 2,129,231 | 10.92 cm | 24.63 cm | 65.00% | 43.6% |
+| fr1/desk | RGB-only, DISK (Sim(3)) | voxel + statistical outlier removal | 2,022,839 | 10.29 cm | 22.63 cm | 63.69% | 40.0% |
+| fr1/desk | RGB-only, DISK (Sim(3)) | voxel + radius outlier removal | 2,090,264 | 10.72 cm | 23.98 cm | 64.56% | 41.2% |
 | fr2/xyz | RGB-D (SE(3)) | no filtering | 824,883 | 0.89 cm | 1.71 cm | 0.56% | 96.2% |
 | fr2/xyz | RGB-D (SE(3)) | 1 cm voxel grid | 193,912 | 1.48 cm | 3.09 cm | 2.33% | 96.2% |
 | fr2/xyz | RGB-D (SE(3)) | voxel + statistical outlier removal | 186,074 | 1.38 cm | 2.87 cm | 1.17% | 93.2% |
@@ -565,6 +668,10 @@ count many times), so compare the two filtered rows with each other.
 | fr2/xyz | RGB-only, ViT-B depth (Sim(3)) | 1 cm voxel grid | 749,811 | 11.87 cm | 29.79 cm | 60.99% | 54.7% |
 | fr2/xyz | RGB-only, ViT-B depth (Sim(3)) | voxel + statistical outlier removal | 719,900 | 11.12 cm | 28.05 cm | 59.71% | 49.1% |
 | fr2/xyz | RGB-only, ViT-B depth (Sim(3)) | voxel + radius outlier removal | 724,246 | 11.21 cm | 28.26 cm | 59.89% | 50.0% |
+| fr2/xyz | RGB-only, DISK (Sim(3)) | no filtering | 1,373,088 | 10.41 cm | 29.40 cm | 52.52% | 59.6% |
+| fr2/xyz | RGB-only, DISK (Sim(3)) | 1 cm voxel grid | 873,571 | 13.50 cm | 36.73 cm | 61.33% | 59.6% |
+| fr2/xyz | RGB-only, DISK (Sim(3)) | voxel + statistical outlier removal | 837,195 | 12.43 cm | 33.48 cm | 59.90% | 55.1% |
+| fr2/xyz | RGB-only, DISK (Sim(3)) | voxel + radius outlier removal | 846,046 | 12.67 cm | 34.15 cm | 60.24% | 56.4% |
 | fr3/office | RGB-D (SE(3)) | no filtering | 4,072,342 | 0.73 cm | 1.28 cm | 0.08% | 99.7% |
 | fr3/office | RGB-D (SE(3)) | 1 cm voxel grid | 1,298,609 | 0.92 cm | 1.77 cm | 0.26% | 99.7% |
 | fr3/office | RGB-D (SE(3)) | voxel + statistical outlier removal | 1,242,497 | 0.86 cm | 1.61 cm | 0.01% | 97.7% |
@@ -582,6 +689,10 @@ count many times), so compare the two filtered rows with each other.
 | fr3/office | RGB-only, ViT-B depth (Sim(3)) | 1 cm voxel grid | 3,637,486 | 9.91 cm | 22.99 cm | 56.78% | 73.5% |
 | fr3/office | RGB-only, ViT-B depth (Sim(3)) | voxel + statistical outlier removal | 3,487,768 | 9.14 cm | 21.56 cm | 55.53% | 68.7% |
 | fr3/office | RGB-only, ViT-B depth (Sim(3)) | voxel + radius outlier removal | 3,583,873 | 9.63 cm | 22.42 cm | 56.31% | 71.4% |
+| fr3/office | RGB-only, DISK (Sim(3)) | no filtering | 5,123,064 | 12.81 cm | 26.56 cm | 68.96% | 63.7% |
+| fr3/office | RGB-only, DISK (Sim(3)) | 1 cm voxel grid | 4,198,849 | 13.04 cm | 27.37 cm | 68.32% | 63.7% |
+| fr3/office | RGB-only, DISK (Sim(3)) | voxel + statistical outlier removal | 4,031,396 | 12.35 cm | 26.21 cm | 67.66% | 57.5% |
+| fr3/office | RGB-only, DISK (Sim(3)) | voxel + radius outlier removal | 4,144,431 | 12.77 cm | 26.90 cm | 68.04% | 61.0% |
 
 ### Loop closures (accepted loops; edges checked against ground truth)
 Each accepted loop's relative pose is compared with the ground-truth relative pose.
@@ -606,4 +717,7 @@ error does not depend on scale.
 | SuperPoint + network depth, scale aligned (0.5), BA + loops | 37 (9 > 10 cm; max 21.6 cm, 4.1°) | 24 (20 > 10 cm; max 43.4 cm, 6.4°) | 76 (21 > 10 cm; max 48.6 cm, 3.0°) | 34 (6 > 10 cm; max 17.5 cm, 1.5°) |
 | SuperPoint + network depth, scale chained (1), BA + loops | 34 (5 > 10 cm; max 15.0 cm, 3.3°) | 29 (24 > 10 cm; max 52.9 cm, 7.1°) | 81 (30 > 10 cm; max 30.6 cm, 3.7°) | 34 (17 > 10 cm; max 57.2 cm, 8.8°) |
 | SuperPoint + network depth (ViT-B), BA + loops | 32 (1 > 10 cm; max 10.2 cm, 2.2°) | 26 (7 > 10 cm; max 15.0 cm, 2.7°) | 78 (24 > 10 cm; max 26.0 cm, 2.4°) | 34 (2 > 10 cm; max 63.4 cm, 8.8°) |
+| DISK, BA + loops | 31 (0 > 10 cm; max 3.1 cm, 1.7°) | 14 (0 > 10 cm; max 2.6 cm, 1.6°) | 57 (0 > 10 cm; max 3.4 cm, 1.3°) | 31 (1 > 10 cm; max 17.4 cm, 1.9°) |
+| DISK + network depth, BA + loops | 43 (15 > 10 cm; max 23.1 cm, 3.2°) | 18 (15 > 10 cm; max 39.0 cm, 6.0°) | 74 (14 > 10 cm; max 52.3 cm, 3.7°) | 40 (13 > 10 cm; max 46.9 cm, 6.6°) |
+| Full RGB-only on CUDA instead of DirectML | 38 (5 > 10 cm; max 23.5 cm, 4.5°) | 23 (19 > 10 cm; max 43.5 cm, 7.0°) | 76 (22 > 10 cm; max 50.8 cm, 3.0°) | 37 (10 > 10 cm; max 47.2 cm, 7.7°) |
 <!-- END GENERATED -->
