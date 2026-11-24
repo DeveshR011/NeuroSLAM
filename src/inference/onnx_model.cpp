@@ -1,5 +1,6 @@
 #include "inference/onnx_model.hpp"
 
+#include <atomic>
 #include <sstream>
 #include <stdexcept>
 
@@ -7,6 +8,8 @@
 
 namespace neuroslam {
 namespace {
+
+std::atomic<int> g_threads{0};
 
 Ort::Env& environment() {
   static Ort::Env env(ORT_LOGGING_LEVEL_WARNING, "NeuroSLAM");
@@ -37,12 +40,20 @@ Device parseDevice(std::string_view name) {
 
 const char* deviceName(Device device) { return device == Device::Cpu ? "cpu" : "dml"; }
 
+void setInferenceThreads(int threads) {
+  if (threads < 0) throw std::invalid_argument("setInferenceThreads: threads must be 0 (default) or positive");
+  g_threads = threads;
+}
+
+int inferenceThreads() { return g_threads; }
+
 OnnxModel::OnnxModel(const std::filesystem::path& path, Device device, const DimensionOverrides& fixed_dims)
     : device_(device) {
   if (!std::filesystem::exists(path)) throw std::runtime_error("model not found: " + path.string());
 
   Ort::SessionOptions options;
   options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+  if (const int threads = g_threads; threads > 0) options.SetIntraOpNumThreads(threads);
   for (const auto& [name, value] : fixed_dims) options.AddFreeDimensionOverrideByName(name.c_str(), value);
   if (device == Device::DirectML) {
     // Required by the DirectML execution provider.

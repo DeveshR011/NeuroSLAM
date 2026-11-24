@@ -5,6 +5,7 @@
 #include <optional>
 #include <set>
 #include <span>
+#include <stdexcept>
 #include <utility>
 
 #include <gtest/gtest.h>
@@ -159,6 +160,21 @@ TEST(NeuralDepth, ReducedPrecisionModelsStayCloseToFp32) {
     std::cout << name << " vs FP32 on " << deviceName(device) << ": AbsRel " << m.abs_rel << '\n';
     EXPECT_LT(m.abs_rel, 0.10) << name;
   }
+}
+
+TEST(OnnxModel, OneCpuThreadChangesTheSpeedNotTheDepth) {
+  EXPECT_THROW(setInferenceThreads(-1), std::invalid_argument);
+  SKIP_IF_MISSING(kDepthModel);
+  SKIP_IF_MISSING(kSequence);
+  const RgbdFrame frame = firstTumFrame();
+  NeuralDepth all_cores(kModels, depthModel("da2-s"), Device::Cpu, frame.color.size());
+  setInferenceThreads(1);  // applies to sessions created from here on
+  NeuralDepth one_thread(kModels, depthModel("da2-s"), Device::Cpu, frame.color.size());
+  setInferenceThreads(0);
+  EXPECT_EQ(inferenceThreads(), 0);
+  const DepthMetrics m =
+      computeDepthMetrics(one_thread.predict(frame.color), all_cores.predict(frame.color), false);
+  EXPECT_LT(m.abs_rel, 1e-4);
 }
 
 TEST(SuperPoint, ExtractsBoundedUnitNormDescriptors) {

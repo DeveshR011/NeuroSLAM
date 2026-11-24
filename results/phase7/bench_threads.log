@@ -1,0 +1,36 @@
+$ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only superpoint,depth-v2-s --devices cpu --threads 1 --iterations 20
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 20 iterations)
+cpu threads per operator: 1 (0 = ONNX Runtime default)
+superpoint      cpu   640x480       0.11   1105.31  1314.44      0.13     348      0
+depth-v2-s      cpu   518x392       3.66   1988.50  2012.27      0.52     259      0
+depth-v2-s      cpu   686x518       6.65   4275.59  4543.77      0.56     442      0
+$ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only superpoint,depth-v2-s --devices cpu --threads 2 --iterations 20
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 20 iterations)
+cpu threads per operator: 2 (0 = ONNX Runtime default)
+superpoint      cpu   640x480       0.10    550.31   563.30      0.13     348      0
+depth-v2-s      cpu   518x392       3.78   1027.93  1066.48      0.38     260      0
+depth-v2-s      cpu   686x518       6.33   2283.44  2400.03      0.41     443      0
+$ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only superpoint,depth-v2-s --devices cpu --threads 4 --iterations 20
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 20 iterations)
+cpu threads per operator: 4 (0 = ONNX Runtime default)
+superpoint      cpu   640x480       0.10    164.55   362.82      0.13     349      0
+depth-v2-s      cpu   518x392       4.05    655.78   727.33      0.40     259      0
+depth-v2-s      cpu   686x518       6.41   1366.86  1412.65      0.41     499      0
+$ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only superpoint,depth-v2-s --devices cpu --threads 8 --iterations 20
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 20 iterations)
+cpu threads per operator: 8 (0 = ONNX Runtime default)
+superpoint      cpu   640x480       0.12    124.46   195.79      0.15     349      0
+depth-v2-s      cpu   518x392       5.32    415.85   453.75      0.46     261      0
+depth-v2-s      cpu   686x518       7.61    835.09   847.16      0.51     444      0
+$ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only superpoint,depth-v2-s --devices cpu --threads 16 --iterations 20
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 20 iterations)
+cpu threads per operator: 16 (0 = ONNX Runtime default)
+superpoint      cpu   640x480       0.11     99.82   102.82      0.14     350      0
+depth-v2-s      cpu   518x392       9.12    835.45   872.19      0.39     263      0
+depth-v2-s      cpu   686x518      15.00   1311.81  1358.56      0.50     445      0
+$ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only superpoint,depth-v2-s --devices cpu --threads 0 --iterations 20
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 20 iterations)
+cpu threads per operator: 0 (0 = ONNX Runtime default)
+superpoint      cpu   640x480       0.12    102.82   109.05      0.15     350      0
+depth-v2-s      cpu   518x392       9.40    846.56   887.85      0.40     262      0
+depth-v2-s      cpu   686x518      14.15   1329.16  1453.93      0.42     446      0

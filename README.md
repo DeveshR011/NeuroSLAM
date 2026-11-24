@@ -9,7 +9,7 @@ Hybrid classical + learned visual SLAM in C++20.
 - **Neural models** run through ONNX Runtime on the CPU or any DirectX 12 GPU (DirectML).
 
 - Design, conventions and decision records: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- Phases, exit criteria and **measured results**: [docs/ROADMAP.md](docs/ROADMAP.md)
+- Phases, exit criteria and **measured results**: [docs/ROADMAP.md](docs/ROADMAP.md), which opens with what the original spec asked for and where each item is
 - Multi-sequence experiments and ablations: [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md)
 
 ## Results at a glance (RTX 4050 Laptop)
@@ -172,6 +172,8 @@ so `make_report.py` also works on its own.
 
 `neuroslam_vo` options:
 - `--features orb|superpoint`, `--depth sensor|neural`, `--device cpu|dml`, `--models DIR`
+- `--threads N`: ONNX Runtime's CPU threads per operator (default 0: one per physical core). Also in `neuroslam_bench`.
+  On the development laptop's 8 + 8-core hybrid CPU, `--threads 8` ran Depth Anything V2-S twice as fast as the default.
 - `--depth-model NAME`: the depth network for `--depth neural`: `da2-s` (default), `da2-b`, `da2-s-fp16` or `da2-s-int8`.
   Tracking needs metric depth, so the relative MiDaS model (`midas-s`) is only in `neuroslam_bench --depth-eval`.
 - `--icp off|refine|only` and `--icp-method plane|point`: refine each PnP pose by ICP of the frame's depth against its

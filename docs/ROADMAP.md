@@ -17,6 +17,37 @@ Module names refer to [ARCHITECTURE.md](ARCHITECTURE.md).
 | 9 | Scale alignment for network depth | odometry, apps | ✅ done (no gain on average: fr2/xyz −42%, fr1/desk +68% in the full system; off by default) |
 | 10 | ICP, depth networks, reduced precision | mapping, odometry, depth, apps | ✅ done (ICP +18% in the full system, off by default; ViT-B depth −30% RGB-only; FP16 / INT8 rarely faster) |
 
+## Spec coverage
+What the original spec asked for, and where it is. "Instead" marks a substitute chosen on purpose; "not done" items are listed with the reason.
+
+| Spec item | Status | Where |
+|---|---|---|
+| Sensor input: RGB camera, RGB-D camera, recorded video | Webcam and TUM RGB-D sequences, replayed in real time. Not done: a live RGB-D camera (none available; needs a vendor SDK) and video files | `io`, `runtime`; Phases 1, 5, 10 |
+| Image processing: undistortion, grayscale, image pyramids | Done (ORB's own pyramid) | `core/camera`, `io`, `features` |
+| ORB features, Hamming matching, ratio test | Done | `features`; Phase 1 |
+| SuperPoint and LightGlue through ONNX Runtime | Done | `features`; Phases 3, 8 |
+| DISK | Not done (the spec lists it for optional experiments) | – |
+| Depth networks: MiDaS, Depth Anything V2, ZoeDepth | MiDaS v2.1 small, Depth Anything V2-S and -B. Instead of ZoeDepth (no ONNX export): Depth Anything V2-B | `depth`; Phases 3, 10; ADR-019 |
+| Back-projection to coloured point clouds | Done | `mapping`; Phase 2 |
+| Voxel grid, statistical and radius outlier removal | Done | `mapping`; Phases 2, 7, 10 |
+| ICP (point-to-point and point-to-plane), KD-tree, RANSAC | Done: ICP on a nanoflann kd-tree; RANSAC in PnP | `mapping`, `odometry`; Phase 10; ADR-020 |
+| PCL | Instead: nanoflann and Eigen, with the same operations | ADR-008 |
+| Visual odometry: feature-based, PnP-RANSAC | Done, keyframe-based | `odometry`; Phases 1, 2 |
+| Essential matrix for monocular VO | Instead: RGB-only mode takes metric scale from the depth network and uses PnP | Phase 3 |
+| SLAM backend: pose graph, loop closure, bundle adjustment (g2o or Ceres) | Done with Ceres | `backend`; Phase 4 |
+| ONNX Runtime in C++, latency split into preprocess / inference / postprocess | Done | `inference`; Phase 3 |
+| Graph optimization, FP16, INT8, DirectML, thread tuning, buffer reuse | Done | `inference`; Phases 3, 10 |
+| CUDA execution provider | Not done: it needs a different ONNX Runtime package plus CUDA and cuDNN; DirectML runs the same models on the GPU | – |
+| Multithreaded pipeline, timestamped bounded queues | Done | `runtime`; Phase 5 |
+| Qt6 desktop application with the spec's ten features | Done | `apps/studio`; Phase 6; webcam tested in Phase 10 |
+| Stack: C++20, CMake, OpenCV, Eigen, Qt6, OpenGL, Ceres, GoogleTest | Done | – |
+| Stack: OpenMP, Tracy / Google Benchmark, nanobind, PyTorch training | Instead: `std::thread`; built-in latency statistics and `neuroslam_bench`; no Python bindings; published pretrained ONNX exports, no training | – |
+| Dataset: TUM RGB-D | Four sequences | Phase 7 |
+| EuRoC MAV, KITTI | Not done (the spec says to start with TUM) | – |
+| IMU | Not done (the spec leaves it for later) | – |
+| Metrics: ATE, RPE, depth AbsRel and RMSE, point-cloud accuracy, FPS, p50/p95 latency, memory | Done | `eval`, apps; Phases 7, 10 |
+| Experiments 1–5 (features, depth models, CPU vs GPU, classical vs hybrid, ablations) | Done on four sequences | [EXPERIMENTS.md](EXPERIMENTS.md) |
+
 **Setup for all results below:** TUM RGB-D `freiburg1_xyz` (792 associated
 frames; from Phase 4 also `freiburg3_long_office_household`, 2,488 frames
 with one large loop; Phase 7 adds `freiburg1_desk`, 573 frames, and
@@ -539,18 +570,21 @@ The keyframes' depth scale against the Kinect, from the A = 1 odometry runs:
 - **FP16 and INT8.** `scripts/convert_models.py` writes FP16 (ONNX Runtime's converter, FP32 inputs and outputs) and INT8 (dynamic quantization) versions of SuperPoint and Depth Anything V2-S. It runs in its own Python environment (`third_party/pytools`).
 - **Depth evaluation.** `neuroslam_bench --depth-eval` scores each network against the Kinect three ways: raw, median-scaled, and with a per-frame least-squares scale and shift in inverse depth (`alignInverseDepth`), the protocol for relative models.
 - **Memory metrics.** `neuroslam_bench` reports each model's growth of the working set and of video memory (`apps/resource_usage.*`), one process per model.
+- **Thread tuning.** `setInferenceThreads` sets ONNX Runtime's CPU threads per operator for new sessions; `--threads N` in `neuroslam_vo`, `neuroslam_run` and `neuroslam_bench` (default 0: ONNX Runtime's choice). Experiment 3c sweeps 1–16 threads.
 - **PnP guard.** A refined PnP pose now needs at least the minimum inlier count in front of the camera within 3× the reprojection threshold. Without it, the webcam test below accepted a pose 4×10¹² m away. Eleven committed Phase 7 runs reproduce exactly with the guard.
 - **Studio:** `--camera N`, `--calib FILE` and `--duration S` script a webcam run.
-- **Experiments:** nine configurations × four sequences (36 runs, 144 in `results/phase7/`), a depth evaluation per sequence, and a precision benchmark (`bench_precision.log`). EXPERIMENTS.md has them as Experiments 2c, 3b and 4 and findings 10–12.
+- **Experiments:** nine configurations × four sequences (36 runs, 144 in `results/phase7/`), a depth evaluation per sequence, a precision benchmark (`bench_precision.log`) and a thread-count benchmark (`bench_threads.log`). EXPERIMENTS.md has them as Experiments 2c, 3b, 3c and 4 and findings 10–12.
 - **Tests:**
   - ICP recovers a known motion with both methods (under 1 mm and 0.05°) and stops unconverged with too few correspondences.
   - Normals face the viewpoint; radius removal drops isolated points.
   - The tracker follows a synthetic room by ICP alone, refines PnP by ICP, keeps its rotations orthonormal over 60 frames, and is lost without depth.
   - The depth registry, every downloaded depth model, FP16 and INT8 against FP32, and the inverse-depth alignment.
-  - 78/78 tests pass.
+  - `countConsistentInliers`, the PnP guard's check: it keeps the inliers of a correct pose and rejects those 12 px off, those behind the camera (which still reproject exactly) and those of a pose 4×10¹² m away.
+  - One CPU thread gives the same depth as the default thread pool.
+  - 80/80 tests pass.
 
 ### Exit criterion: every remaining spec item implemented, tested and measured on four sequences
-**Met.** Details are in [EXPERIMENTS.md](EXPERIMENTS.md), Experiments 2c, 3b and 4 and findings 10–12.
+**Met.** Details are in [EXPERIMENTS.md](EXPERIMENTS.md), Experiments 2c, 3b, 3c and 4 and findings 10–12.
 
 ICP with Kinect depth, ATE SE(3) in cm. "Change" is the geometric mean over sequences against PnP.
 
@@ -581,6 +615,13 @@ Precision, inference p50 (first fr1/desk frame, 50 calls, one process per model 
 | SuperPoint, 640×480 | 103 / 101 / 1161 ms | 8.9 / 4.2 / 19.9 ms |
 | Depth Anything V2-S, 518×392 | 207 / 416 / 513 ms | 33.6 / 161 / 37.5 ms |
 
+CPU threads per operator, inference p50 (another session, 20 calls per process):
+
+| Threads | 1 | 2 | 4 | 8 | 16 | Default |
+|---|---|---|---|---|---|---|
+| SuperPoint | 1105 ms | 550 ms | 165 ms | 124 ms | 100 ms | 103 ms |
+| Depth Anything V2-S | 1989 ms | 1028 ms | 656 ms | **416 ms** | 835 ms | 847 ms |
+
 ### Webcam in the studio (30 s)
 - **Setup:** `neuroslam_studio --camera 0 --calib config\webcam_640x480_approx.yaml --duration 30 --drop-frames --autorun`: ORB + network depth (V2-S on DirectML) + BA + loops, in real time with drops.
 - **Throughput:** 785 frames captured (25.6 FPS), 600 processed (19.6 FPS), 185 dropped. End-to-end latency p50 89 ms, p95 124 ms. Process RAM 623 MB, video memory 747 MB.
@@ -592,13 +633,14 @@ Precision, inference p50 (first fr1/desk frame, 50 calls, one process per model 
 2. **ICP alone tracks every frame of all four sequences** without features, at about twice ORB's error.
 3. **ViT-B depth cuts the RGB-only full system's error by 30%**, at 1.8× the time per frame and 2.7× the GPU memory, under a non-commercial licence. ViT-S stays the default.
 4. **Reduced precision keeps the accuracy but rarely the time.** FP16 halves SuperPoint's GPU time but makes Depth Anything 5× slower; INT8 is slower on both devices. FP32 stays the default.
-5. **Radius outlier removal keeps more of the map** than statistical removal (0.2–0.7 instead of 1.7–3.0 points of completeness lost) but removes fewer stray points (18–32% instead of 48–84% of those more than 5 cm off).
+5. **On this 8 + 8-core hybrid CPU, Depth Anything runs twice as fast with 8 threads as with ONNX Runtime's default** (416 vs 847 ms); SuperPoint is fastest with the default. CPU timings also vary up to 4× between sessions.
+6. **Radius outlier removal keeps more of the map** than statistical removal (0.2–0.7 instead of 1.7–3.0 points of completeness lost) but removes fewer stray points (18–32% instead of 48–84% of those more than 5 cm off).
 
 ### Scope notes
 - **ZoeDepth was not evaluated.** It publishes PyTorch checkpoints only (1.4 GB), so Depth Anything V2-B stands in as the larger metric model.
 - **FP16 SuperPoint is benchmarked only.** The apps load the FP32 model.
 - **INT8 is dynamic quantization** (INT8 weights, activations quantized at run time). Static quantization with calibration data was not tried. INT8 runs under DirectML too, contrary to an assumption made while planning this phase.
 - **Why FP16 Depth Anything is slow on DirectML was not investigated.**
-- **The PnP guard has no unit test.** It is covered by the TUM reruns, which give identical results, and the camera was not opened again after the fix.
+- **The PnP guard is tested on synthetic poses and the TUM reruns** (identical results), not on the webcam again: the camera was not reopened after the fix.
 - **One run per cell.** CPU timings differ between sessions on this laptop: the CPU here was 2.5–4× faster than in the Phase 7 benchmark, while GPU times agreed within 4% (EXPERIMENTS.md, Experiment 3b).
 - **Not tried:** a joint PnP + ICP cost instead of replacing the PnP pose, ICP in the backend, and colour ICP.

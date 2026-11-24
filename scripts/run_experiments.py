@@ -6,8 +6,9 @@ results/phase7/<sequence>/<config>.*. Existing metrics files are skipped, so
 an interrupted run can be resumed; the repository ships the published metrics,
 so pass --rerun to measure again. Then runs neuroslam_bench: Experiment 3
 (CPU vs DirectML inference; LightGlue in bench_lightglue.log), Experiment 3b
-(FP32 / FP16 / INT8 latency and memory, bench_precision.log) and, per
-sequence, Experiment 2c (depth-model accuracy, <sequence>/depth_eval*.json).
+(FP32 / FP16 / INT8 latency and memory, bench_precision.log), Experiment 3c
+(CPU threads per operator, bench_threads.log) and, per sequence,
+Experiment 2c (depth-model accuracy, <sequence>/depth_eval*.json).
 
     python scripts/run_experiments.py [--rerun] [--only fr1_xyz,fr2_xyz] [--configs odo_orb,...]
 
@@ -108,6 +109,9 @@ DEPTH_EVALS = {
 PRECISION_MODELS = ["superpoint", "superpoint-fp16", "superpoint-int8", "depth-v2-s", "depth-v2-s-fp16",
                     "depth-v2-s-int8", "depth-v2-b", "midas-s"]
 
+# Experiment 3c: ONNX Runtime's CPU threads per operator; 0 is its default (one per physical core).
+THREAD_COUNTS = [1, 2, 4, 8, 16, 0]
+
 
 def run(cmd, log_path):
     start = time.time()
@@ -176,6 +180,21 @@ def main():
                     log.write(part.read_text(encoding="utf-8"))
                     part.unlink()
             print(f"bench_precision.log ({len(parts)} processes) done", flush=True)
+
+        threads_log = args.out / "bench_threads.log"
+        if not threads_log.exists() or args.rerun:
+            parts = []
+            for threads in THREAD_COUNTS:
+                part = args.out / f"bench_threads_{threads}.part"
+                code, _ = run([bench, args.data / SEQUENCES["fr1_desk"], "--only", "superpoint,depth-v2-s",
+                               "--devices", "cpu", "--threads", threads, "--iterations", 20], part)
+                failures += code != 0
+                parts.append(part)
+            with open(threads_log, "w", encoding="utf-8") as log:
+                for part in parts:
+                    log.write(part.read_text(encoding="utf-8"))
+                    part.unlink()
+            print(f"bench_threads.log ({len(parts)} processes) done", flush=True)
 
     # Phase 7 inference benchmark, and LightGlue's (Phase 8) in its own log.
     benches = [("bench.log", ["--only", "superpoint,depth-v2-s"]),

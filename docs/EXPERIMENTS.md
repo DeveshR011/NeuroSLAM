@@ -5,7 +5,8 @@ ablations. There are 13 configurations × 4 sequences = 52 runs, plus a CPU vs G
 Phase 8 adds ten LightGlue and keypoint-cap configurations under the same protocol (Experiments 1c and 1d), and
 Phase 9 four network-depth scale-alignment configurations (Experiment 2b), and Phase 10 nine ICP and
 depth-network configurations (Experiments 2c and 4), for 144 runs in total. Phase 10 also scores each depth
-network against the Kinect on every sequence (Experiment 2c) and benchmarks FP32, FP16 and INT8 (Experiment 3b).
+network against the Kinect on every sequence (Experiment 2c), and benchmarks FP32, FP16 and INT8 (Experiment 3b)
+and the CPU thread count (Experiment 3c).
 Everything below the generated marker is produced by `scripts/make_report.py` from the JSON files
 that `scripts/run_experiments.py` writes. Those files and the benchmark logs are committed in
 `results/phase7/`, so the report can be rebuilt without the datasets. The protocol is ADR-016 in
@@ -142,7 +143,11 @@ that `scripts/run_experiments.py` writes. Those files and the benchmark logs are
      - With FP16 depth, odometry takes 319 instead of 60 ms per frame. Its ATE differs from FP32 by +10% although the depth agrees to 0.001 AbsRel, which shows how far a small numerical change moves a single run's ATE.
    - **FP16 on the CPU** runs at FP32 speed for SuperPoint and at half speed for Depth Anything.
    - **INT8** (dynamic quantization) is slower everywhere. On the CPU it is 2.5× slower for Depth Anything (513 vs 207 ms) and 11× for SuperPoint (1161 vs 103 ms). On DirectML it takes 37.5 vs 33.6 ms and 19.9 vs 8.9 ms. It saves memory: 247 instead of 283 MB of RAM on the CPU, and 270 instead of 408 MB of GPU memory for Depth Anything.
-   - **Verdict:** FP32 stays the default. FP16 SuperPoint on DirectML is the only faster variant; only `neuroslam_bench` loads it so far.
+   - **CPU threads per operator** (Experiment 3c, `--threads N`):
+     - SuperPoint keeps getting faster up to 16 threads: 1105 ms with one thread, 100–103 ms with 16 or ONNX Runtime's default.
+     - Depth Anything V2-S is fastest with 8 threads (416 ms) and twice as slow with 16 threads or the default (835–847 ms). On this CPU the default (one thread per physical core) includes the 8 efficiency cores. That they slow the transformer's operators down is a likely reason, not a tested one.
+     - These numbers come from one session. Its default timings match the Phase 7 benchmark (846 ms for Depth Anything), while the Experiment 3b session ran the default at 207 ms.
+   - **Verdict:** FP32 stays the default. FP16 SuperPoint on DirectML is the only faster variant; only `neuroslam_bench` loads it so far. For Depth Anything on the CPU, `--threads 8` halved the time in this session.
 
 **Caveats.**
 - Each cell is a single run. Phase 1 measured run-to-run changes of up to about 0.7 cm on fr1/xyz. The findings above rest on effects that are large or consistent across sequences, not on single sub-centimetre differences.
@@ -416,6 +421,21 @@ within one table only.
 | depth-v2-s-int8 | 518x392 | 512.8 / 534.4 ms | 247 MB | 37.5 / 37.8 ms | 369 MB | 270 MB |
 | depth-v2-b | 518x392 | 636.9 / 665.1 ms | 712 MB | 89.3 / 92.2 ms | 639 MB | 1109 MB |
 | midas-s | 256x256 | 18.6 / 19.4 ms | 137 MB | 3.9 / 4.8 ms | 336 MB | 302 MB |
+
+### Experiment 3c (Phase 10): CPU threads per operator
+`--threads N` sets ONNX Runtime's intra-op thread pool (`setInferenceThreads`); 0 keeps its default, one
+thread per physical core. One CPU `neuroslam_bench` process per thread count (`bench_threads.log`), 20 timed
+calls on the first fr1/desk frame. The laptop's i7-13700HX has 8 performance and 8 efficiency cores
+(24 hardware threads).
+
+| CPU threads per operator | superpoint (640x480) p50 / p95 | depth-v2-s (518x392) p50 / p95 |
+|---|---|---|
+| 1 | 1105.3 / 1314.4 ms | 1988.5 / 2012.3 ms |
+| 2 | 550.3 / 563.3 ms | 1027.9 / 1066.5 ms |
+| 4 | 164.6 / 362.8 ms | 655.8 / 727.3 ms |
+| 8 | 124.5 / 195.8 ms | 415.9 / 453.8 ms |
+| 16 | 99.8 / 102.8 ms | 835.5 / 872.2 ms |
+| default (0) | 102.8 / 109.0 ms | 846.6 / 887.9 ms |
 
 ### Experiment 4 (Phase 10): ICP on the depth images (Kinect depth, ATE SE(3), cm)
 `--icp refine` refines each PnP pose by ICP of the frame's depth against its keyframe's; `--icp only` drops

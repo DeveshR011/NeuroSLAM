@@ -9,6 +9,7 @@
 !/results/phase7/bench.log
 !/results/phase7/bench_lightglue.log
 !/results/phase7/bench_precision.log
+!/results/phase7/bench_threads.log
 /results/phase7/*/*
 !/results/phase7/*/*.json
 /third_party/

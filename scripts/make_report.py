@@ -436,6 +436,32 @@ def precision_table():
     return table(header, rows)
 
 
+def threads_table():
+    """Experiment 3c: bench_threads.log, one CPU bench process per thread count."""
+    log = RESULTS / "bench_threads.log"
+    if not log.exists():
+        return "_bench_threads.log missing_"
+    threads_line = re.compile(r"^cpu threads per operator: (\d+)")
+    row = re.compile(r"^(\S+)\s+cpu\s+(\d+x\d+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)")
+    found, threads = {}, None
+    for line in log.read_text(encoding="utf-8").splitlines():
+        if g := threads_line.match(line):
+            threads = int(g[1])
+        elif (g := row.match(line)) and threads is not None and g[2] != "686x518":
+            found[(g[1], threads)] = (g[2], float(g[4]), float(g[5]))
+    models = list(dict.fromkeys(k[0] for k in found))
+    counts = sorted({k[1] for k in found}, key=lambda t: (t == 0, t))
+    header = ["CPU threads per operator"] + [f"{m} ({found[(m, counts[0])][0]}) p50 / p95" for m in models]
+    rows = []
+    for t in counts:
+        cells = []
+        for m in models:
+            r = found.get((m, t))
+            cells.append(f"{r[1]:.1f} / {r[2]:.1f} ms" if r else "–")
+        rows.append(["default (0)" if t == 0 else str(t)] + cells)
+    return table(header, rows)
+
+
 def ablation_table(data, full, rows_spec, metric):
     header = ["Configuration"] + [SEQ_LABEL[s] for s in SEQUENCES] + ["Mean", "Change vs full"]
     key = "ate_sim3_m" if metric == "sim3" else "ate_m"
@@ -765,6 +791,14 @@ the DirectML rows agree within 4%. This laptop's CPU speed differs between sessi
 within one table only.
 
 {precision_table()}
+
+### Experiment 3c (Phase 10): CPU threads per operator
+`--threads N` sets ONNX Runtime's intra-op thread pool (`setInferenceThreads`); 0 keeps its default, one
+thread per physical core. One CPU `neuroslam_bench` process per thread count (`bench_threads.log`), 20 timed
+calls on the first fr1/desk frame. The laptop's i7-13700HX has 8 performance and 8 efficiency cores
+(24 hardware threads).
+
+{threads_table()}
 
 ### Experiment 4 (Phase 10): ICP on the depth images (Kinect depth, ATE SE(3), cm)
 `--icp refine` refines each PnP pose by ICP of the frame's depth against its keyframe's; `--icp only` drops

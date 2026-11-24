@@ -119,6 +119,7 @@ Options parseArgs(int argc, char** argv) {
     else if (arg == "--depth") o.depth = value();
     else if (arg == "--device") o.device = parseDevice(value());
     else if (arg == "--models") o.models = value();
+    else if (arg == "--threads") setInferenceThreads(std::stoi(value()));
     else if (arg == "--depth-model") o.depth_model = value();
     else if (arg == "--depth-height") o.depth_height = std::stoi(value());
     else if (arg == "--depth-edge") o.depth_edge = std::stod(value());
@@ -628,7 +629,7 @@ int main(int argc, char** argv) {
   } catch (const std::invalid_argument& e) {
     std::cerr << "error: " << e.what() << "\nusage: neuroslam_vo <tum_sequence_dir> [--out FILE] [--map FILE]"
               << " [--features orb|superpoint] [--matcher ratio|lightglue] [--backend-matcher ratio|lightglue]"
-              << " [--max-features N] [--depth sensor|neural] [--device cpu|dml] [--models DIR]"
+              << " [--max-features N] [--depth sensor|neural] [--device cpu|dml] [--threads N] [--models DIR]"
               << " [--depth-model NAME] [--depth-height N] [--depth-edge R] [--depth-align A] [--frame-to-frame] [--slam] [--ba-window N] [--no-loops]"
               << " [--icp off|refine|only] [--icp-method point|plane]"
               << " [--vocab FILE] [--metrics FILE] [--map-eval]\n";

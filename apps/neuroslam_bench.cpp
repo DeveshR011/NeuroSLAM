@@ -3,6 +3,7 @@
 // accuracy over a sequence.
 //
 //   neuroslam_bench <tum_sequence_dir> [--models DIR] [--iterations N] [--only NAME,...] [--devices cpu,dml]
+//                   [--threads N]
 //   neuroslam_bench <tum_sequence_dir> --depth-eval FILE.json [--depth-models NAME,...] [--device cpu|dml]
 //                   [--stride N] [--models DIR]
 //
@@ -18,7 +19,8 @@
 // and "gpu" are the growth of this process's working set and video memory
 // from before the model was loaded to after the timed calls; run one model
 // per process for clean numbers. A model a device cannot run is reported as
-// unsupported.
+// unsupported. --threads N sets ONNX Runtime's CPU threads per operator
+// (default 0: one per physical core).
 //
 // --depth-eval: each depth model (default da2-s,da2-b,midas-s; names as in
 // --depth-model) predicts every N-th frame (default 10) and is scored against
@@ -200,6 +202,7 @@ int main(int argc, char** argv) {
       else if (arg == "--depth-models") depth_models = argv[++i];
       else if (arg == "--device") eval_device = parseDevice(argv[++i]);
       else if (arg == "--stride") stride = std::stoi(argv[++i]);
+      else if (arg == "--threads") setInferenceThreads(std::stoi(argv[++i]));
       else throw std::invalid_argument("unknown option " + arg);
     }
     if (stride < 1 || iterations < 1) throw std::invalid_argument("--stride and --iterations must be positive");
@@ -213,6 +216,7 @@ int main(int argc, char** argv) {
     const fs::path lightglue_model = models / kLightGlueModelFile;
     std::printf("%-15s %-4s %-9s  %8s  %8s %8s  %8s  %6s %6s   (ms, MB; %d iterations)\n", "model", "dev", "input",
                 "pre p50", "inf p50", "inf p95", "post p50", "ram", "gpu", iterations);
+    std::printf("cpu threads per operator: %d (0 = ONNX Runtime default)\n", inferenceThreads());
     for (const Device device : {Device::Cpu, Device::DirectML}) {
       if (devices.find(std::string(",") + deviceName(device) + ",") == std::string::npos) continue;
       for (const auto& [name, file] : {std::pair{"superpoint", "superpoint.onnx"},

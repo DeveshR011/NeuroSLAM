@@ -31,4 +31,12 @@ std::optional<PnpResult> estimatePosePnp(const std::vector<Eigen::Vector3d>& poi
                                          const std::vector<cv::Point2f>& pixels_cur,
                                          const CameraIntrinsics& cam, const PnpParams& params = {});
 
+/// How many of `inliers` lie in front of the camera under `T_cur_ref` and
+/// reproject within `max_error_px` of their observations. estimatePosePnp
+/// keeps a refined pose only if this reaches `min_inliers` (with 3x the
+/// RANSAC threshold).
+int countConsistentInliers(const std::vector<Eigen::Vector3d>& points_ref, const std::vector<cv::Point2f>& pixels_cur,
+                           const std::vector<int>& inliers, const Pose& T_cur_ref, const CameraIntrinsics& cam,
+                           double max_error_px);
+
 }  // namespace neuroslam

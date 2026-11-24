@@ -18,6 +18,13 @@ enum class Device { Cpu, DirectML };
 Device parseDevice(std::string_view name);
 const char* deviceName(Device device);
 
+/// CPU threads per operator (ONNX Runtime's intra-op pool) for sessions
+/// created after the call; 0 (the default) leaves ONNX Runtime's choice,
+/// one thread per physical core. It also applies to the nodes a DirectML
+/// session runs on the CPU. Throws std::invalid_argument if negative.
+void setInferenceThreads(int threads);
+int inferenceThreads();
+
 /// Wall-clock split of one model call, as recommended for ML pipelines:
 /// L_total = L_preprocess + L_inference + L_postprocess.
 struct InferenceTiming {

@@ -1,7 +1,10 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numbers>
+#include <numeric>
 #include <random>
+#include <vector>
 
 #include <gtest/gtest.h>
 #include <opencv2/calib3d.hpp>
@@ -62,6 +65,39 @@ TEST(EstimatePosePnp, RecoversKnownMotionDespiteOutliers) {
   ASSERT_TRUE(result.has_value());
   expectPoseNear(result->T_cur_ref, T_cur_ref, 1e-3);
   EXPECT_GE(result->inliers.size(), 220u);
+}
+
+TEST(EstimatePosePnp, GuardKeepsOnlyInliersInFrontOfTheCameraAndNearTheirPixels) {
+  const CameraIntrinsics cam{517.3, 516.5, 318.6, 255.3, {}};
+  std::mt19937 rng(4);
+  const auto points_ref = randomScene(100, rng);
+  const Pose T = makePose({0.02, -0.05, 0.03}, {0.05, -0.02, 0.10});
+  std::vector<cv::Point2f> pixels, shifted;
+  for (const auto& p : points_ref) {
+    pixels.push_back(project(cam, T * p));
+    shifted.push_back(pixels.back() + cv::Point2f(12.f, 0.f));
+  }
+  std::vector<int> all(points_ref.size());
+  std::iota(all.begin(), all.end(), 0);
+  EXPECT_EQ(countConsistentInliers(points_ref, pixels, all, T, cam, 9.0), 100);
+  EXPECT_EQ(countConsistentInliers(points_ref, shifted, all, T, cam, 9.0), 0);
+
+  // Turned around, every point is behind the camera, yet lands exactly on
+  // its pixel: the projection divides by the negative depth.
+  const Pose T_behind = makePose({0.0, std::numbers::pi, 0.0}, {0.0, 0.0, 0.0});
+  std::vector<cv::Point2f> mirrored;
+  for (const auto& p : points_ref) {
+    const Eigen::Vector3d q = T_behind * p;
+    ASSERT_LT(q.z(), 0.0);
+    mirrored.emplace_back(static_cast<float>(cam.fx * q.x() / q.z() + cam.cx),
+                          static_cast<float>(cam.fy * q.y() / q.z() + cam.cy));
+  }
+  EXPECT_EQ(countConsistentInliers(points_ref, mirrored, all, T_behind, cam, 9.0), 0);
+
+  // A runaway pose like the webcam run's, 4e12 m away.
+  Pose T_far = T;
+  T_far.translation() = Eigen::Vector3d(4e12, 0.0, 0.0);
+  EXPECT_EQ(countConsistentInliers(points_ref, pixels, all, T_far, cam, 9.0), 0);
 }
 
 TEST(EstimatePosePnp, FailsWithTooFewCorrespondences) {
