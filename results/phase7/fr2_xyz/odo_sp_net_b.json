@@ -1,0 +1,148 @@
+{
+  "sequence": "rgbd_dataset_freiburg2_xyz",
+  "features": "superpoint",
+  "depth": "neural",
+  "matcher": "ratio",
+  "backend_matcher": "none",
+  "max_features": 1000,
+  "device": "dml",
+  "depth_edge": 0,
+  "depth_align": 0,
+  "depth_model": "da2-b",
+  "tracking": "keyframe",
+  "icp_mode": "off",
+  "backend": "off",
+  "frames": 3615,
+  "lost": 0,
+  "keyframes": 91,
+  "correspondences": 661.262794,
+  "inliers": 490.829322,
+  "loops": 0,
+  "fps": 6.24004358,
+  "latency_ms": {
+    "load": {
+      "mean": 17.3395622,
+      "p50": 16.9478,
+      "p95": 21.0123,
+      "max": 27.7898,
+      "n": 3615
+    },
+    "depth": {
+      "mean": 106.13756,
+      "p50": 103.8637,
+      "p95": 123.9417,
+      "max": 313.6174,
+      "n": 3615
+    },
+    "depth_inference": {
+      "mean": 101.199379,
+      "p50": 99.0985,
+      "p95": 118.3453,
+      "max": 308.8504,
+      "n": 3615
+    },
+    "extract": {
+      "mean": 13.0813072,
+      "p50": 12.6225,
+      "p95": 16.2941,
+      "max": 100.2827,
+      "n": 3615
+    },
+    "extract_inference": {
+      "mean": 12.7492191,
+      "p50": 12.3268,
+      "p95": 15.8684,
+      "max": 99.9442,
+      "n": 3615
+    },
+    "track": {
+      "mean": 9.57305817,
+      "p50": 9.045,
+      "p95": 13.8389,
+      "max": 24.8686,
+      "n": 3615
+    },
+    "backend_per_kf": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "map_per_kf": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "total": {
+      "mean": 146.131487,
+      "p50": 143.2357,
+      "p95": 168.3118,
+      "max": 347.1318,
+      "n": 3615
+    }
+  },
+  "depth_raw": {
+    "abs_rel": 0.232479162,
+    "rmse_m": 0.365486861,
+    "delta1": 0.58239043,
+    "scale": 1
+  },
+  "depth_scaled": {
+    "abs_rel": 0.0698039198,
+    "rmse_m": 0.280637197,
+    "delta1": 0.955047866,
+    "scale": 0.817816164
+  },
+  "keyframe_depth_scale": {
+    "raw": {
+      "mean": 0.821718121,
+      "cv": 0.0585561208,
+      "p10": 0.77809124,
+      "p90": 0.872403985
+    },
+    "used": {
+      "mean": 0.821718121,
+      "cv": 0.0585561208,
+      "p10": 0.77809124,
+      "p90": 0.872403985
+    },
+    "missing_estimates": 0,
+    "raw_autocorrelation": {
+      "lag1": 0.843791588,
+      "lag5": 0.366904468,
+      "lag10": 0.00791504553,
+      "lag20": -0.425860243
+    },
+    "estimate_log_error": {
+      "n": 3614,
+      "mean": 0.000453423571,
+      "std": 0.0117729557
+    },
+    "estimate_log_error_keyframes": {
+      "n": 90,
+      "mean": -0.000191899484,
+      "std": 0.0155865065
+    }
+  },
+  "odometry": {
+    "ate_m": 0.122177858,
+    "ate_max_m": 0.244640145,
+    "ate_sim3_m": 0.0372936544,
+    "sim3_scale": 0.758143537,
+    "rpe_trans_m": 0.0251929267,
+    "rpe_rot_deg": 0.492701984,
+    "pairs": 3615
+  },
+  "final": {
+    "ate_m": 0.122177858,
+    "ate_max_m": 0.244640145,
+    "ate_sim3_m": 0.0372936544,
+    "sim3_scale": 0.758143537,
+    "rpe_trans_m": 0.0251929267,
+    "rpe_rot_deg": 0.492701984,
+    "pairs": 3615
+  }
+}

@@ -1,0 +1,81 @@
+{
+  "sequence": "rgbd_dataset_freiburg1_xyz",
+  "device": "cpu",
+  "stride": 10,
+  "models": {
+    "da2-s": {
+      "output": "metric",
+      "file": "depth_anything_v2_vits_indoor_dynamic.onnx",
+      "input": "518x392",
+      "frames": 80,
+      "raw": {
+        "abs_rel": 0.494524822,
+        "rmse_m": 0.604860891,
+        "delta1": 0.0509336702,
+        "scale_mean": 1,
+        "scale_cv": 0
+      },
+      "median": {
+        "abs_rel": 0.0609984203,
+        "rmse_m": 0.157416907,
+        "delta1": 0.940910485,
+        "scale_mean": 0.668394241,
+        "scale_cv": 0.0850616411
+      },
+      "affine": {
+        "abs_rel": 0.0573114039,
+        "rmse_m": 0.147931444,
+        "delta1": 0.95710839,
+        "scale_mean": 1.450784,
+        "scale_cv": 0.134268999
+      },
+      "inference_ms": {
+        "mean": 207.150179,
+        "p50": 206.9067,
+        "p95": 212.8274,
+        "max": 215.0036,
+        "n": 80
+      },
+      "ram_mb": 286.910156,
+      "peak_working_set_mb": 308.699219,
+      "gpu_mb": 0
+    },
+    "da2-s-int8": {
+      "output": "metric",
+      "file": "depth_anything_v2_vits_indoor_dynamic_int8.onnx",
+      "input": "518x392",
+      "frames": 80,
+      "raw": {
+        "abs_rel": 0.528022813,
+        "rmse_m": 0.63028644,
+        "delta1": 0.0438045712,
+        "scale_mean": 1,
+        "scale_cv": 0
+      },
+      "median": {
+        "abs_rel": 0.0626797709,
+        "rmse_m": 0.157854357,
+        "delta1": 0.941620349,
+        "scale_mean": 0.650188576,
+        "scale_cv": 0.0772349707
+      },
+      "affine": {
+        "abs_rel": 0.0584883253,
+        "rmse_m": 0.149661493,
+        "delta1": 0.956732009,
+        "scale_mean": 1.51249058,
+        "scale_cv": 0.128443055
+      },
+      "inference_ms": {
+        "mean": 511.878748,
+        "p50": 511.935,
+        "p95": 524.4648,
+        "max": 532.1988,
+        "n": 80
+      },
+      "ram_mb": 228.945312,
+      "peak_working_set_mb": 308.699219,
+      "gpu_mb": 0
+    }
+  }
+}

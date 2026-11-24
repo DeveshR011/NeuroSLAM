@@ -1,0 +1,112 @@
+$ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only superpoint --devices cpu
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 50 iterations)
+superpoint      cpu   640x480       0.11    103.17   108.63      0.15     349      0
+$ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only superpoint --devices dml
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 50 iterations)
+superpoint      dml   640x480       0.06      8.87     9.65      0.10     270    404
+$ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only superpoint-fp16 --devices cpu
+[0;93m2026-11-24 01:52:41.6456315 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sub node '/Sub_3'[m
+[0;93m2026-11-24 01:52:41.6510280 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sub node '/Sub_1'[m
+[0;93m2026-11-24 01:52:41.6553976 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sub node '/Sub_3'[m
+[0;93m2026-11-24 01:52:41.6567220 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sub node '/Sub_1'[m
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 50 iterations)
+superpoint-fp16 cpu   640x480       0.11    101.38   107.01      0.16     352      0
+$ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only superpoint-fp16 --devices dml
+[0;93m2026-11-24 01:52:47.7206158 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sub node '/Sub_3'[m
+[0;93m2026-11-24 01:52:47.7261894 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sub node '/Sub_1'[m
+[0;93m2026-11-24 01:52:47.7307785 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sub node '/Sub_3'[m
+[0;93m2026-11-24 01:52:47.7336013 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sub node '/Sub_1'[m
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 50 iterations)
+superpoint-fp16 dml   640x480       0.05      4.19     4.48      0.09     330    259
+$ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only superpoint-int8 --devices cpu
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 50 iterations)
+superpoint-int8 cpu   640x480       0.12   1160.80  1195.47      0.19     578      0
+$ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only superpoint-int8 --devices dml
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 50 iterations)
+superpoint-int8 dml   640x480       0.07     19.85    21.14      0.12     348    389
+$ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only depth-v2-s --devices cpu
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 50 iterations)
+depth-v2-s      cpu   518x392       3.04    206.84   214.97      0.40     283      0
+depth-v2-s      cpu   686x518       5.01    473.91   486.09      0.47     445      0
+$ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only depth-v2-s --devices dml
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 50 iterations)
+depth-v2-s      dml   518x392       1.39     33.57    33.98      0.28     367    408
+depth-v2-s      dml   686x518       2.75     91.17    92.91      0.36     204    805
+$ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only depth-v2-s-fp16 --devices cpu
+[0;93m2026-11-24 01:54:46.4370454 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Resize node '/Resize'[m
+[0;93m2026-11-24 01:54:46.4390926 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.0/attn/Sqrt'[m
+[0;93m2026-11-24 01:54:46.4411295 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.1/attn/Sqrt'[m
+[0;93m2026-11-24 01:54:46.4438141 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.2/attn/Sqrt'[m
+[0;93m2026-11-24 01:54:46.4449932 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.3/attn/Sqrt'[m
+[0;93m2026-11-24 01:54:46.4459615 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.4/attn/Sqrt'[m
+[0;93m2026-11-24 01:54:46.4469393 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.5/attn/Sqrt'[m
+[0;93m2026-11-24 01:54:46.4480872 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.6/attn/Sqrt'[m
+[0;93m2026-11-24 01:54:46.4490994 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.7/attn/Sqrt'[m
+[0;93m2026-11-24 01:54:46.4500685 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.8/attn/Sqrt'[m
+[0;93m2026-11-24 01:54:46.4513476 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.9/attn/Sqrt'[m
+[0;93m2026-11-24 01:54:46.4523366 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.10/attn/Sqrt'[m
+[0;93m2026-11-24 01:54:46.4535385 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.11/attn/Sqrt'[m
+[0;93m2026-11-24 01:54:46.4784131 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.2/attn/Sqrt'[m
+[0;93m2026-11-24 01:54:46.4789484 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.1/attn/Sqrt'[m
+[0;93m2026-11-24 01:54:46.4794319 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.0/attn/Sqrt'[m
+[0;93m2026-11-24 01:54:46.4803122 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Resize node '/Resize'[m
+[0;93m2026-11-24 01:54:46.4808856 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.5/attn/Sqrt'[m
+[0;93m2026-11-24 01:54:46.4813848 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.4/attn/Sqrt'[m
+[0;93m2026-11-24 01:54:46.4819241 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.3/attn/Sqrt'[m
+[0;93m2026-11-24 01:54:46.4824480 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.8/attn/Sqrt'[m
+[0;93m2026-11-24 01:54:46.4829416 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.7/attn/Sqrt'[m
+[0;93m2026-11-24 01:54:46.4834349 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.6/attn/Sqrt'[m
+[0;93m2026-11-24 01:54:46.4839469 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.11/attn/Sqrt'[m
+[0;93m2026-11-24 01:54:46.4844495 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.10/attn/Sqrt'[m
+[0;93m2026-11-24 01:54:46.4849690 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.9/attn/Sqrt'[m
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 50 iterations)
+depth-v2-s-fp16 cpu   518x392       3.07    416.38   439.24      0.43     350      0
+$ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only depth-v2-s-fp16 --devices dml
+[0;93m2026-11-24 01:55:10.5186606 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Resize node '/Resize'[m
+[0;93m2026-11-24 01:55:10.5208118 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.0/attn/Sqrt'[m
+[0;93m2026-11-24 01:55:10.5225134 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.1/attn/Sqrt'[m
+[0;93m2026-11-24 01:55:10.5255000 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.2/attn/Sqrt'[m
+[0;93m2026-11-24 01:55:10.5265046 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.3/attn/Sqrt'[m
+[0;93m2026-11-24 01:55:10.5273482 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.4/attn/Sqrt'[m
+[0;93m2026-11-24 01:55:10.5281783 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.5/attn/Sqrt'[m
+[0;93m2026-11-24 01:55:10.5291826 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.6/attn/Sqrt'[m
+[0;93m2026-11-24 01:55:10.5300213 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.7/attn/Sqrt'[m
+[0;93m2026-11-24 01:55:10.5308614 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.8/attn/Sqrt'[m
+[0;93m2026-11-24 01:55:10.5318458 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.9/attn/Sqrt'[m
+[0;93m2026-11-24 01:55:10.5326777 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.10/attn/Sqrt'[m
+[0;93m2026-11-24 01:55:10.5335269 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.11/attn/Sqrt'[m
+[0;93m2026-11-24 01:55:10.5530143 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.2/attn/Sqrt'[m
+[0;93m2026-11-24 01:55:10.5534978 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.1/attn/Sqrt'[m
+[0;93m2026-11-24 01:55:10.5539370 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.0/attn/Sqrt'[m
+[0;93m2026-11-24 01:55:10.5547809 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Resize node '/Resize'[m
+[0;93m2026-11-24 01:55:10.5552879 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.5/attn/Sqrt'[m
+[0;93m2026-11-24 01:55:10.5557206 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.4/attn/Sqrt'[m
+[0;93m2026-11-24 01:55:10.5561838 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.3/attn/Sqrt'[m
+[0;93m2026-11-24 01:55:10.5566436 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.8/attn/Sqrt'[m
+[0;93m2026-11-24 01:55:10.5570735 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.7/attn/Sqrt'[m
+[0;93m2026-11-24 01:55:10.5575014 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.6/attn/Sqrt'[m
+[0;93m2026-11-24 01:55:10.5579476 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.11/attn/Sqrt'[m
+[0;93m2026-11-24 01:55:10.5583839 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.10/attn/Sqrt'[m
+[0;93m2026-11-24 01:55:10.5588124 [W:onnxruntime:, constant_folding.cc:278 onnxruntime::ConstantFolding::ApplyImpl] Could not find a CPU kernel and hence can't constant fold Sqrt node '/blocks.9/attn/Sqrt'[m
+[0;93m2026-11-24 01:55:10.8606893 [W:onnxruntime:, session_state.cc:1327 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Some nodes were not assigned to the preferred execution providers which may or may not have an negative impact on performance. e.g. ORT explicitly assigns shape related ops to CPU to improve perf.[m
+[0;93m2026-11-24 01:55:10.8614508 [W:onnxruntime:, session_state.cc:1329 onnxruntime::VerifyEachNodeIsAssignedToAnEp] Rerunning with verbose output on a non-minimal build will show node assignments.[m
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 50 iterations)
+depth-v2-s-fp16 dml   518x392       2.30    161.36   188.45      0.28     342    259
+$ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only depth-v2-s-int8 --devices cpu
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 50 iterations)
+depth-v2-s-int8 cpu   518x392       2.90    512.77   534.36      0.40     247      0
+$ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only depth-v2-s-int8 --devices dml
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 50 iterations)
+depth-v2-s-int8 dml   518x392       1.69     37.49    37.77      0.24     369    270
+$ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only depth-v2-b --devices cpu
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 50 iterations)
+depth-v2-b      cpu   518x392       2.99    636.86   665.08      0.43     712      0
+$ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only depth-v2-b --devices dml
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 50 iterations)
+depth-v2-b      dml   518x392       1.56     89.34    92.21      0.33     639   1109
+$ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only midas-s --devices cpu
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 50 iterations)
+midas-s         cpu   256x256       1.28     18.56    19.36      0.35     137      0
+$ D:\NeuroSlam\build\msvc\apps\Release\neuroslam_bench.exe D:\NeuroSlam\data\rgbd_dataset_freiburg1_desk --only midas-s --devices dml
+model           dev  input       pre p50   inf p50  inf p95  post p50     ram    gpu   (ms, MB; 50 iterations)
+midas-s         dml   256x256       0.70      3.92     4.77      0.25     336    302

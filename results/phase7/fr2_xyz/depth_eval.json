@@ -1,0 +1,141 @@
+{
+  "sequence": "rgbd_dataset_freiburg2_xyz",
+  "device": "dml",
+  "stride": 10,
+  "models": {
+    "da2-s": {
+      "output": "metric",
+      "file": "depth_anything_v2_vits_indoor_dynamic.onnx",
+      "input": "518x392",
+      "frames": 362,
+      "raw": {
+        "abs_rel": 0.213597363,
+        "rmse_m": 0.367977149,
+        "delta1": 0.690056889,
+        "scale_mean": 1,
+        "scale_cv": 0
+      },
+      "median": {
+        "abs_rel": 0.0784610392,
+        "rmse_m": 0.335970427,
+        "delta1": 0.914484082,
+        "scale_mean": 0.846325329,
+        "scale_cv": 0.0940356813
+      },
+      "affine": {
+        "abs_rel": 0.0606014836,
+        "rmse_m": 0.243292501,
+        "delta1": 0.961809627,
+        "scale_mean": 1.33730144,
+        "scale_cv": 0.110926579
+      },
+      "inference_ms": {
+        "mean": 33.746137,
+        "p50": 33.7591,
+        "p95": 34.2355,
+        "max": 34.886,
+        "n": 362
+      },
+      "ram_mb": 365.886719,
+      "peak_working_set_mb": 387.761719,
+      "gpu_mb": 408.261719
+    },
+    "da2-s-fp16": {
+      "output": "metric",
+      "file": "depth_anything_v2_vits_indoor_dynamic_fp16.onnx",
+      "input": "518x392",
+      "frames": 362,
+      "raw": {
+        "abs_rel": 0.215907201,
+        "rmse_m": 0.369737071,
+        "delta1": 0.684793013,
+        "scale_mean": 1,
+        "scale_cv": 0
+      },
+      "median": {
+        "abs_rel": 0.0786041876,
+        "rmse_m": 0.336761266,
+        "delta1": 0.91387839,
+        "scale_mean": 0.844339104,
+        "scale_cv": 0.0941382775
+      },
+      "affine": {
+        "abs_rel": 0.060626903,
+        "rmse_m": 0.243300907,
+        "delta1": 0.961781713,
+        "scale_mean": 1.34154765,
+        "scale_cv": 0.11103037
+      },
+      "inference_ms": {
+        "mean": 165.725937,
+        "p50": 165.278,
+        "p95": 182.8805,
+        "max": 193.5071,
+        "n": 362
+      },
+      "ram_mb": 174.253906,
+      "peak_working_set_mb": 460.339844,
+      "gpu_mb": 258.90625
+    },
+    "da2-b": {
+      "output": "metric",
+      "file": "depth_anything_v2_vitb_indoor_dynamic.onnx",
+      "input": "518x392",
+      "frames": 362,
+      "raw": {
+        "abs_rel": 0.23340567,
+        "rmse_m": 0.367100367,
+        "delta1": 0.577892434,
+        "scale_mean": 1,
+        "scale_cv": 0
+      },
+      "median": {
+        "abs_rel": 0.0700627978,
+        "rmse_m": 0.28211499,
+        "delta1": 0.954488811,
+        "scale_mean": 0.817431278,
+        "scale_cv": 0.0622847618
+      },
+      "affine": {
+        "abs_rel": 0.0543878048,
+        "rmse_m": 0.237453503,
+        "delta1": 0.968561173,
+        "scale_mean": 1.35335115,
+        "scale_cv": 0.0600849666
+      },
+      "inference_ms": {
+        "mean": 89.442321,
+        "p50": 89.1372,
+        "p95": 93.9665,
+        "max": 96.5031,
+        "n": 362
+      },
+      "ram_mb": 449.632812,
+      "peak_working_set_mb": 713.507812,
+      "gpu_mb": 1109.03906
+    },
+    "midas-s": {
+      "output": "relative inverse",
+      "file": "midas_v21_small.onnx",
+      "input": "256x256",
+      "frames": 362,
+      "affine": {
+        "abs_rel": 0.121347707,
+        "rmse_m": 0.423159853,
+        "delta1": 0.824992083,
+        "scale_mean": 0.00101077242,
+        "scale_cv": 0.264986064
+      },
+      "inference_ms": {
+        "mean": 4.05512514,
+        "p50": 4.0469,
+        "p95": 4.2164,
+        "max": 4.7031,
+        "n": 362
+      },
+      "ram_mb": 134.796875,
+      "peak_working_set_mb": 713.507812,
+      "gpu_mb": 302.1875
+    }
+  }
+}

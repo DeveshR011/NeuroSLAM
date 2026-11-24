@@ -11,10 +11,11 @@ Module names refer to [ARCHITECTURE.md](ARCHITECTURE.md).
 | 3 | Neural perception via ONNX | inference, depth, features (SuperPoint) | ✅ done (see scope notes) |
 | 4 | SLAM backend | backend | ✅ done (see scope notes) |
 | 5 | Concurrent runtime + live camera | runtime | ✅ done (RGB-D live camera untested) |
-| 6 | Qt6 Perception Studio | apps/studio | ✅ done (webcam path untested in the GUI) |
+| 6 | Qt6 Perception Studio | apps/studio | ✅ done (webcam tested in the GUI in Phase 10) |
 | 7 | Experiments + ablations report | scripts, eval | ✅ done (4 sequences, [EXPERIMENTS.md](EXPERIMENTS.md)) |
 | 8 | LightGlue matching | features (LightGlue), odometry, backend | ✅ done (odometry −25% with 512 keypoints, full system unchanged; ratio test stays default) |
 | 9 | Scale alignment for network depth | odometry, apps | ✅ done (no gain on average: fr2/xyz −42%, fr1/desk +68% in the full system; off by default) |
+| 10 | ICP, depth networks, reduced precision | mapping, odometry, depth, apps | ✅ done (ICP +18% in the full system, off by default; ViT-B depth −30% RGB-only; FP16 / INT8 rarely faster) |
 
 **Setup for all results below:** TUM RGB-D `freiburg1_xyz` (792 associated
 frames; from Phase 4 also `freiburg3_long_office_household`, 2,488 frames
@@ -331,7 +332,7 @@ SE(3) 9.46 cm. Process memory was 0.8 GB working set, video memory 1.1 GB (0.3 G
 for ORB + Kinect).
 
 ### Scope notes
-- **Webcam input is wired but untested in the GUI.** It uses the same `CameraSource` as `neuroslam_run`; the camera was not opened again for this phase.
+- **Webcam input in the GUI was tested in Phase 10** (30 s, see there). It uses the same `CameraSource` as `neuroslam_run`.
 - **Pause, resume and stop** are covered by engine tests (`StudioSession.*`) rather than by clicking.
 - **The live pose is corrected as the backend works**, but the map clouds come from keyframes only (stride 8 for display, stride 4 for export), as in Phase 2.
 
@@ -520,3 +521,84 @@ The keyframes' depth scale against the Kinect, from the A = 1 odometry runs:
 - **Not tried: a per-keyframe scale in the backend.** A scale variable per keyframe in BA would be constrained by the window's geometry, a prior toward the network's own scale, and loop closures. It does not chain pairwise estimates, so it is the natural next step.
 - **Where the diagnostics come from.** The estimate errors and autocorrelations are recorded in the A = 1 odometry metrics files and tabulated in EXPERIMENTS.md, Experiment 2b. Those four runs were repeated to record them, and the repeat reproduced every ATE and keyframe count exactly. The A = 0.5 files do not have them.
 - **Timing.** The aligned runs took 80–114 ms per frame, against 60–90 ms for the Phase 7 runs made on another day. The alignment itself adds one median over the inliers per frame. Repeating the A = 1 odometry runs gave identical trajectories at 80 instead of 69 ms per frame, so these timings vary between runs and are not an alignment cost.
+
+## Phase 10: Closing the spec's gaps ✅
+**Goal:** finish the items of the original spec that earlier phases left out: ICP (point-to-point and point-to-plane), radius outlier removal, a comparison of depth networks (Depth Anything, MiDaS, ZoeDepth), FP16 and INT8 inference, memory metrics, and the webcam in the studio.
+
+**Built.**
+- **ICP** (`mapping`, ADR-020). `IcpTarget` holds a keyframe's cloud, its kd-tree (nanoflann) and its PCA normals. Point-to-point uses the closed-form rigid fit (Umeyama); point-to-plane takes one Gauss-Newton step per iteration. Correspondences are nearest neighbours within a distance gate.
+- **ICP in the tracker.**
+  - `--icp refine` replaces each PnP pose with ICP of the frame's depth (every 4th pixel, 2 cm voxels) against its keyframe's, and keeps the PnP pose below a fitness of 0.3.
+  - `--icp only` skips feature matching and starts ICP from a constant-velocity guess. It makes a keyframe when the fitness falls below 0.6 and is lost below 0.3.
+  - `--icp-method plane|point`, in `neuroslam_vo` and `neuroslam_run`.
+- **Poses stay on SO(3).** Products of poses drift off SO(3) by rounding, and `Isometry3d::inverse()` assumes they do not. The constant-velocity guess amplified that drift about 4× per frame, and ICP-only tracking failed after about 25 frames on fr1/xyz until the tracker projected its poses back onto SO(3).
+- **Radius outlier removal** (`removeRadiusOutliers`), scored by `--map-eval` beside statistical removal.
+- **Depth-model registry** (ADR-019).
+  - `--depth-model da2-s|da2-b|da2-s-fp16|da2-s-int8` in the apps and the studio. `midas-s` predicts relative depth, so it is in the benchmark only.
+  - Depth Anything V2-B metric indoor (389 MB) stands in for ZoeDepth, which has no ONNX export. MiDaS v2.1 small (67 MB) is the relative-depth baseline.
+- **FP16 and INT8.** `scripts/convert_models.py` writes FP16 (ONNX Runtime's converter, FP32 inputs and outputs) and INT8 (dynamic quantization) versions of SuperPoint and Depth Anything V2-S. It runs in its own Python environment (`third_party/pytools`).
+- **Depth evaluation.** `neuroslam_bench --depth-eval` scores each network against the Kinect three ways: raw, median-scaled, and with a per-frame least-squares scale and shift in inverse depth (`alignInverseDepth`), the protocol for relative models.
+- **Memory metrics.** `neuroslam_bench` reports each model's growth of the working set and of video memory (`apps/resource_usage.*`), one process per model.
+- **PnP guard.** A refined PnP pose now needs at least the minimum inlier count in front of the camera within 3× the reprojection threshold. Without it, the webcam test below accepted a pose 4×10¹² m away. Eleven committed Phase 7 runs reproduce exactly with the guard.
+- **Studio:** `--camera N`, `--calib FILE` and `--duration S` script a webcam run.
+- **Experiments:** nine configurations × four sequences (36 runs, 144 in `results/phase7/`), a depth evaluation per sequence, and a precision benchmark (`bench_precision.log`). EXPERIMENTS.md has them as Experiments 2c, 3b and 4 and findings 10–12.
+- **Tests:**
+  - ICP recovers a known motion with both methods (under 1 mm and 0.05°) and stops unconverged with too few correspondences.
+  - Normals face the viewpoint; radius removal drops isolated points.
+  - The tracker follows a synthetic room by ICP alone, refines PnP by ICP, keeps its rotations orthonormal over 60 frames, and is lost without depth.
+  - The depth registry, every downloaded depth model, FP16 and INT8 against FP32, and the inverse-depth alignment.
+  - 78/78 tests pass.
+
+### Exit criterion: every remaining spec item implemented, tested and measured on four sequences
+**Met.** Details are in [EXPERIMENTS.md](EXPERIMENTS.md), Experiments 2c, 3b and 4 and findings 10–12.
+
+ICP with Kinect depth, ATE SE(3) in cm. "Change" is the geometric mean over sequences against PnP.
+
+| System | Tracking | fr1/xyz | fr1/desk | fr2/xyz | fr3/office | Mean | Change | ms / frame |
+|---|---|---|---|---|---|---|---|---|
+| ORB odometry | PnP | 3.42 | 5.00 | 1.42 | 16.96 | 6.70 | – | 10.9 |
+| | PnP + ICP, point-to-plane | 2.50 | 7.94 | 2.75 | 16.23 | 7.36 | +21% | 45.6 |
+| | PnP + ICP, point-to-point | 5.23 | 11.50 | 2.92 | 42.61 | 15.56 | +106% | 73.6 |
+| | ICP only, point-to-plane | 15.05 | 18.69 | 3.36 | 17.97 | 13.77 | +153% | 30.9 |
+| SuperPoint odometry | PnP | 6.88 | 8.95 | 1.51 | 10.19 | 6.88 | – | 21.1 |
+| | PnP + ICP, point-to-plane | 2.39 | 14.97 | 2.75 | 39.63 | 14.94 | +43% | 54.8 |
+| Full RGB-D, BA + loops | PnP | 1.13 | 1.69 | 1.60 | 2.11 | 1.63 | – | 41.2 |
+| | PnP + ICP, point-to-plane | 1.68 | 2.06 | 1.70 | 2.13 | 1.89 | +18% | 74.0 |
+
+Depth networks against the Kinect (every 10th frame of the four sequences, 749 frames per model), and the RGB-only full system (SuperPoint, BA + loops, Sim(3) ATE):
+
+| Network | AbsRel after per-frame scale + shift | Raw AbsRel | Inference p50 (DirectML) | GPU memory | Full system, mean ATE | ms / frame |
+|---|---|---|---|---|---|---|
+| Depth Anything V2-S | 0.067 | 0.40 | 34 ms | 408 MB | 8.62 cm | 90 |
+| Depth Anything V2-S, FP16 | 0.067 | 0.41 | 168 ms | 259 MB | – | – |
+| Depth Anything V2-B | 0.054 | 0.28 | 88 ms | 1,109 MB | 6.84 cm (−30%) | 159 |
+| MiDaS v2.1 small (relative) | 0.129 | – | 4 ms | 302 MB | – (no metric scale) | – |
+
+Precision, inference p50 (first fr1/desk frame, 50 calls, one process per model and device):
+
+| Model | CPU: FP32 / FP16 / INT8 | DirectML: FP32 / FP16 / INT8 |
+|---|---|---|
+| SuperPoint, 640×480 | 103 / 101 / 1161 ms | 8.9 / 4.2 / 19.9 ms |
+| Depth Anything V2-S, 518×392 | 207 / 416 / 513 ms | 33.6 / 161 / 37.5 ms |
+
+### Webcam in the studio (30 s)
+- **Setup:** `neuroslam_studio --camera 0 --calib config\webcam_640x480_approx.yaml --duration 30 --drop-frames --autorun`: ORB + network depth (V2-S on DirectML) + BA + loops, in real time with drops.
+- **Throughput:** 785 frames captured (25.6 FPS), 600 processed (19.6 FPS), 185 dropped. End-to-end latency p50 89 ms, p95 124 ms. Process RAM 623 MB, video memory 747 MB.
+- **Tracking:** 519 of the 600 frames were lost, with 11 keyframes and no loops. The camera stood still while the scene in front of it moved, and the network's depth was nearly flat. So the run tested the GUI's live path, not tracking.
+- **It exposed a PnP failure:** a pose 4×10¹² m away was accepted, which led to the PnP guard above.
+
+**Findings**
+1. **ICP refinement is worse on average** (ORB odometry +21%, full system +18%), because rotational drift rises on every sequence. It does fix SuperPoint's fr1/xyz scale problem (6.88 → 2.39 cm). It stays off by default.
+2. **ICP alone tracks every frame of all four sequences** without features, at about twice ORB's error.
+3. **ViT-B depth cuts the RGB-only full system's error by 30%**, at 1.8× the time per frame and 2.7× the GPU memory, under a non-commercial licence. ViT-S stays the default.
+4. **Reduced precision keeps the accuracy but rarely the time.** FP16 halves SuperPoint's GPU time but makes Depth Anything 5× slower; INT8 is slower on both devices. FP32 stays the default.
+5. **Radius outlier removal keeps more of the map** than statistical removal (0.2–0.7 instead of 1.7–3.0 points of completeness lost) but removes fewer stray points (18–32% instead of 48–84% of those more than 5 cm off).
+
+### Scope notes
+- **ZoeDepth was not evaluated.** It publishes PyTorch checkpoints only (1.4 GB), so Depth Anything V2-B stands in as the larger metric model.
+- **FP16 SuperPoint is benchmarked only.** The apps load the FP32 model.
+- **INT8 is dynamic quantization** (INT8 weights, activations quantized at run time). Static quantization with calibration data was not tried. INT8 runs under DirectML too, contrary to an assumption made while planning this phase.
+- **Why FP16 Depth Anything is slow on DirectML was not investigated.**
+- **The PnP guard has no unit test.** It is covered by the TUM reruns, which give identical results, and the camera was not opened again after the fix.
+- **One run per cell.** CPU timings differ between sessions on this laptop: the CPU here was 2.5–4× faster than in the Phase 7 benchmark, while GPU times agreed within 4% (EXPERIMENTS.md, Experiment 3b).
+- **Not tried:** a joint PnP + ICP cost instead of replacing the PnP pose, ICP in the backend, and colour ICP.

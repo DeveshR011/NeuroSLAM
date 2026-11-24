@@ -98,8 +98,7 @@ CONFIGS = {
 }
 
 # Experiment 2c: depth models scored per sequence against the Kinect (neuroslam_bench --depth-eval).
-# INT8 runs on the CPU only (DirectML has no kernels for its integer ops), so it is scored there
-# against the FP32 model on the same device.
+# INT8 (dynamic quantization, a CPU format) is scored on the CPU against the FP32 model there.
 DEPTH_EVALS = {
     "depth_eval.json": ["--depth-models", "da2-s,da2-s-fp16,da2-b,midas-s", "--device", "dml"],
     "depth_eval_cpu.json": ["--depth-models", "da2-s,da2-s-int8", "--device", "cpu"],

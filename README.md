@@ -57,9 +57,21 @@ stays the default. For SuperPoint odometry without the backend, `--matcher light
 cuts RGB-only SLAM error on the slow fr2/xyz by 42%, but raises it on the fast fr1/desk by 68%. The network's scale
 wanders by 7–16% between keyframes and comes back rather than drifting, so the chain's own errors win out. Alignment is off by default.
 
+**ICP and other depth networks (Phase 10)** (mean ATE over the four sequences, cm)
+
+| Pipeline | Default | Phase 10 option | Change |
+|---|---|---|---|
+| ORB odometry, Kinect depth | PnP: 6.70 | `--icp refine`: 7.36 | +21% |
+| Full RGB-D (SuperPoint, BA + loops) | PnP: 1.63 | `--icp refine`: 1.89 | +18% |
+| Full RGB-only, Sim(3) | V2-S depth: 8.62, 90 ms | `--depth-model da2-b`: 6.84, 159 ms | **−30%** |
+
+ICP refinement fixes SuperPoint's fr1/xyz scale problem but drifts more in rotation elsewhere, so it stays off; ICP alone
+tracks every frame without features, at about twice ORB's error. FP16 and INT8 models keep the accuracy, but only FP16
+SuperPoint is faster (4.2 vs 8.9 ms on the GPU); FP16 Depth Anything is about 5× slower on DirectML.
+
 **Threaded runtime:** ORB + Kinect + backend ran for 5 minutes at 30 FPS with 0 dropped frames and 11 ms p95 end-to-end latency. The camera-free path (network depth) tracks about 18 FPS and drops the rest at capture.
 
-Depth Anything V2-S inference takes 34 ms on the GPU and 920 ms on the CPU (518×392).
+Depth Anything V2-S inference takes 34 ms on the GPU and 207–920 ms on the CPU (518×392), depending on the session: the laptop's CPU speed varies between runs.
 See the roadmap for the full tables, open findings and caveats.
 
 ## Layout

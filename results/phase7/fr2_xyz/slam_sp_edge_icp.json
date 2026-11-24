@@ -1,0 +1,183 @@
+{
+  "sequence": "rgbd_dataset_freiburg2_xyz",
+  "features": "superpoint",
+  "depth": "sensor",
+  "matcher": "ratio",
+  "backend_matcher": "ratio",
+  "max_features": 1000,
+  "device": "dml",
+  "depth_edge": 0.02,
+  "depth_align": 0,
+  "depth_model": "none",
+  "tracking": "keyframe",
+  "icp_mode": "refine",
+  "icp": {
+    "method": "plane",
+    "runs": 3614,
+    "accepted": 3614,
+    "fitness": 0.938162636,
+    "rmse_m": 0.0154785412
+  },
+  "backend": "ba+loops",
+  "frames": 3615,
+  "lost": 0,
+  "keyframes": 63,
+  "correspondences": 406.134163,
+  "inliers": 315.02296,
+  "loops": 56,
+  "fps": 13.5867419,
+  "latency_ms": {
+    "load": {
+      "mean": 14.9130995,
+      "p50": 15.3256,
+      "p95": 17.4787,
+      "max": 26.0743,
+      "n": 3615
+    },
+    "depth": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "depth_inference": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "extract": {
+      "mean": 11.8368135,
+      "p50": 11.7242,
+      "p95": 13.7205,
+      "max": 38.6776,
+      "n": 3615
+    },
+    "extract_inference": {
+      "mean": 11.5409092,
+      "p50": 11.4535,
+      "p95": 13.3791,
+      "max": 38.0559,
+      "n": 3615
+    },
+    "track": {
+      "mean": 42.8909237,
+      "p50": 36.2574,
+      "p95": 88.9072,
+      "max": 154.2475,
+      "n": 3615
+    },
+    "backend_per_kf": {
+      "mean": 201.863892,
+      "p50": 216.9742,
+      "p95": 250.0771,
+      "max": 287.8944,
+      "n": 63
+    },
+    "map_per_kf": {
+      "mean": 9.23418413,
+      "p50": 9.5799,
+      "p95": 11.56,
+      "max": 12.59,
+      "n": 63
+    },
+    "total": {
+      "mean": 73.3197243,
+      "p50": 63.4475,
+      "p95": 122.6097,
+      "max": 455.745,
+      "n": 3615
+    },
+    "window_matching": {
+      "mean": 83.3987968,
+      "p50": 85.5652,
+      "p95": 106.8821,
+      "max": 118.8833,
+      "n": 62
+    },
+    "bundle_adjustment": {
+      "mean": 79.2391774,
+      "p50": 80.7801,
+      "p95": 110.7409,
+      "max": 164.1405,
+      "n": 62
+    },
+    "loop_detection": {
+      "mean": 40.4634111,
+      "p50": 42.0848,
+      "p95": 54.9459,
+      "max": 65.1732,
+      "n": 63
+    },
+    "pose_graph": {
+      "mean": 1.24611786,
+      "p50": 1.2044,
+      "p95": 2.2686,
+      "max": 2.3415,
+      "n": 56
+    }
+  },
+  "loop_check": {
+    "checked": 56,
+    "trans_median_m": 0.0093442536,
+    "trans_max_m": 0.0330893342,
+    "rot_max_deg": 1.37979608,
+    "over_10cm": 0
+  },
+  "odometry": {
+    "ate_m": 0.0274369068,
+    "ate_max_m": 0.0567402317,
+    "ate_sim3_m": 0.0273081398,
+    "sim3_scale": 1.00731545,
+    "rpe_trans_m": 0.00778994693,
+    "rpe_rot_deg": 0.487560522,
+    "pairs": 3615
+  },
+  "final": {
+    "ate_m": 0.0170203458,
+    "ate_max_m": 0.0405710911,
+    "ate_sim3_m": 0.0101192809,
+    "sim3_scale": 0.964000595,
+    "rpe_trans_m": 0.00867527009,
+    "rpe_rot_deg": 0.497647985,
+    "pairs": 3615
+  },
+  "map": {
+    "alignment": "se3",
+    "reference_points": 195291,
+    "raw": {
+      "points": 800740,
+      "accuracy_mean_m": 0.00877067789,
+      "accuracy_median_m": 0.00627122819,
+      "accuracy_p90_m": 0.016749233,
+      "outliers_over_5cm": 0.00424482354,
+      "completeness_5cm": 0.972098049
+    },
+    "voxel": {
+      "points": 186414,
+      "accuracy_mean_m": 0.0142819531,
+      "accuracy_median_m": 0.0103444587,
+      "accuracy_p90_m": 0.029709341,
+      "outliers_over_5cm": 0.0180780413,
+      "completeness_5cm": 0.971872744
+    },
+    "filtered": {
+      "points": 178845,
+      "accuracy_mean_m": 0.0131893889,
+      "accuracy_median_m": 0.00992138591,
+      "accuracy_p90_m": 0.0274469387,
+      "outliers_over_5cm": 0.00527831362,
+      "completeness_5cm": 0.945788592
+    },
+    "radius": {
+      "points": 184491,
+      "accuracy_mean_m": 0.0138993271,
+      "accuracy_median_m": 0.0102257859,
+      "accuracy_p90_m": 0.0290174428,
+      "outliers_over_5cm": 0.0130738085,
+      "completeness_5cm": 0.965431075
+    }
+  }
+}

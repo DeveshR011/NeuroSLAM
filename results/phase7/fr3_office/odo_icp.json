@@ -1,0 +1,112 @@
+{
+  "sequence": "rgbd_dataset_freiburg3_long_office_household",
+  "features": "orb",
+  "depth": "sensor",
+  "matcher": "ratio",
+  "backend_matcher": "none",
+  "max_features": 1000,
+  "device": "dml",
+  "depth_edge": 0,
+  "depth_align": 0,
+  "depth_model": "none",
+  "tracking": "keyframe",
+  "icp_mode": "only",
+  "icp": {
+    "method": "plane",
+    "runs": 2487,
+    "accepted": 2487,
+    "fitness": 0.977738137,
+    "rmse_m": 0.018559099
+  },
+  "backend": "off",
+  "frames": 2488,
+  "lost": 0,
+  "keyframes": 212,
+  "correspondences": 8770.1049,
+  "inliers": 0,
+  "loops": 0,
+  "fps": 19.592912,
+  "latency_ms": {
+    "load": {
+      "mean": 11.853912,
+      "p50": 11.0568,
+      "p95": 16.7204,
+      "max": 29.3821,
+      "n": 2488
+    },
+    "depth": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "depth_inference": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "extract": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "extract_inference": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "track": {
+      "mean": 39.0564746,
+      "p50": 32.2009,
+      "p95": 102.1774,
+      "max": 206.0093,
+      "n": 2488
+    },
+    "backend_per_kf": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "map_per_kf": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 0
+    },
+    "total": {
+      "mean": 50.9103866,
+      "p50": 44.3338,
+      "p95": 114.2173,
+      "max": 218.7842,
+      "n": 2488
+    }
+  },
+  "odometry": {
+    "ate_m": 0.179650142,
+    "ate_max_m": 0.473069807,
+    "ate_sim3_m": 0.176668442,
+    "sim3_scale": 0.984413735,
+    "rpe_trans_m": 0.0354312717,
+    "rpe_rot_deg": 2.06015023,
+    "pairs": 2486
+  },
+  "final": {
+    "ate_m": 0.179650142,
+    "ate_max_m": 0.473069807,
+    "ate_sim3_m": 0.176668442,
+    "sim3_scale": 0.984413735,
+    "rpe_trans_m": 0.0354312717,
+    "rpe_rot_deg": 2.06015023,
+    "pairs": 2486
+  }
+}

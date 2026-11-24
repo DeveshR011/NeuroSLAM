@@ -555,10 +555,15 @@ SHORT = {
     "slam_sp_512": "SP512 full", "slam_sp_lg_512": "SP512+LG full",
     "odo_sp_net_a05": "SP+net align0.5 odo", "odo_sp_net_a1": "SP+net chain odo",
     "slam_sp_net_a05": "SP+net align0.5 full", "slam_sp_net_a1": "SP+net chain full",
+    "odo_orb_icp": "ORB+ICP odo", "odo_orb_icp_point": "ORB+ICP(pt) odo", "odo_sp_icp": "SP+ICP odo",
+    "odo_icp": "ICP-only odo", "odo_icp_point": "ICP-only(pt) odo", "slam_sp_edge_icp": "SP+edge+ICP full",
+    "odo_sp_net_fp16": "SP+net FP16 odo", "odo_sp_net_b": "SP+net-B odo", "slam_sp_net_b": "SP+net-B full",
 }
-# Variants shown only in the Experiment 1c / 1d tables; in the scatter they would sit on other points.
+# Variants shown only in their experiment's table; in the scatter they would sit on other points.
 SCATTER_SKIP = {"slam_sp_lgt", "slam_sp_lgb", "odo_sp_512", "slam_sp_512",
-                "odo_sp_net_a05", "odo_sp_net_a1", "slam_sp_net_a05", "slam_sp_net_a1"}
+                "odo_sp_net_a05", "odo_sp_net_a1", "slam_sp_net_a05", "slam_sp_net_a1",
+                "odo_orb_icp_point", "odo_sp_icp", "odo_icp", "odo_icp_point", "slam_sp_edge_icp",
+                "odo_sp_net_fp16", "odo_sp_net_b"}
 # Points that land on top of each other in the scatter get their labels pushed apart.
 LABEL_OFFSET = {"ORB odo": (0, 8, "center"), "ORB+edge odo": (-18, -16, "center"), "SP full": (-6, -12, "right")}
 
@@ -721,9 +726,10 @@ map-filtering ablation below:
 Every model predicts every 10th frame of each sequence ({depth_eval_frames} frames per model in all) and is
 scored against the Kinect (`neuroslam_bench --depth-eval`). The common protocol fits a least-squares scale
 and shift to the inverse depth of each frame, the only fair one for MiDaS, whose output is relative inverse
-depth; the metric models are also scored raw and with one median scale per frame. INT8 has no DirectML
-kernels, so it is compared with the FP32 model on the CPU. Latency is inference only, memory the growth of
-the process from before loading the model to after the last frame.
+depth; the metric models are also scored raw and with one median scale per frame. INT8 (dynamic
+quantization, a CPU format) is compared with the FP32 model on the CPU; it also runs under DirectML
+(Experiment 3b). Latency is inference only, memory the growth of the process from before loading the model
+to after the last frame.
 
 {depth_models_table}
 
@@ -753,7 +759,10 @@ GPU inference inside the full runs, per sequence (from the odometry runs):
 inputs and outputs) and INT8 (dynamic quantization of the weights; activations are quantized at run time).
 One `neuroslam_bench` process per model and device (`bench_precision.log`), so "RAM" and "GPU memory" are
 that model's own growth of the working set and of dedicated + shared video memory, measured after its
-timed calls. A model a device cannot run is "unsupported".
+timed calls. Every model ran on both devices. These CPU rows are 2.5–4× faster than the Phase 7 benchmark's
+for the same FP32 models (Experiment 3: SuperPoint 260 vs 103 ms, Depth Anything V2-S 846 vs 207 ms), while
+the DirectML rows agree within 4%. This laptop's CPU speed differs between sessions, so compare CPU rows
+within one table only.
 
 {precision_table()}
 

@@ -1,0 +1,81 @@
+{
+  "sequence": "rgbd_dataset_freiburg3_long_office_household",
+  "device": "cpu",
+  "stride": 10,
+  "models": {
+    "da2-s": {
+      "output": "metric",
+      "file": "depth_anything_v2_vits_indoor_dynamic.onnx",
+      "input": "518x392",
+      "frames": 249,
+      "raw": {
+        "abs_rel": 0.304249578,
+        "rmse_m": 0.630958341,
+        "delta1": 0.462323222,
+        "scale_mean": 1,
+        "scale_cv": 0
+      },
+      "median": {
+        "abs_rel": 0.0934093003,
+        "rmse_m": 0.501448185,
+        "delta1": 0.890718983,
+        "scale_mean": 0.79052174,
+        "scale_cv": 0.140527203
+      },
+      "affine": {
+        "abs_rel": 0.0789605238,
+        "rmse_m": 0.41126142,
+        "delta1": 0.930236661,
+        "scale_mean": 1.43447373,
+        "scale_cv": 0.185378259
+      },
+      "inference_ms": {
+        "mean": 213.789209,
+        "p50": 213.7187,
+        "p95": 219.5225,
+        "max": 226.9206,
+        "n": 249
+      },
+      "ram_mb": 285.171875,
+      "peak_working_set_mb": 307.222656,
+      "gpu_mb": 0
+    },
+    "da2-s-int8": {
+      "output": "metric",
+      "file": "depth_anything_v2_vits_indoor_dynamic_int8.onnx",
+      "input": "518x392",
+      "frames": 249,
+      "raw": {
+        "abs_rel": 0.310765128,
+        "rmse_m": 0.66381555,
+        "delta1": 0.446084629,
+        "scale_mean": 1,
+        "scale_cv": 0
+      },
+      "median": {
+        "abs_rel": 0.0988156577,
+        "rmse_m": 0.532687002,
+        "delta1": 0.884514503,
+        "scale_mean": 0.789458162,
+        "scale_cv": 0.148714184
+      },
+      "affine": {
+        "abs_rel": 0.0840678284,
+        "rmse_m": 0.434102021,
+        "delta1": 0.923399392,
+        "scale_mean": 1.4348154,
+        "scale_cv": 0.209312946
+      },
+      "inference_ms": {
+        "mean": 518.524847,
+        "p50": 516.7839,
+        "p95": 540.9151,
+        "max": 572.4159,
+        "n": 249
+      },
+      "ram_mb": 226.800781,
+      "peak_working_set_mb": 307.222656,
+      "gpu_mb": 0
+    }
+  }
+}

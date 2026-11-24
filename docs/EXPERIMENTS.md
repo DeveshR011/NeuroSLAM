@@ -3,9 +3,11 @@
 Phase 7 reruns Experiments 1–3 from the roadmap on four TUM RGB-D sequences and adds the
 ablations. There are 13 configurations × 4 sequences = 52 runs, plus a CPU vs GPU model benchmark.
 Phase 8 adds ten LightGlue and keypoint-cap configurations under the same protocol (Experiments 1c and 1d), and
-Phase 9 four network-depth scale-alignment configurations (Experiment 2b), for 108 runs in total.
+Phase 9 four network-depth scale-alignment configurations (Experiment 2b), and Phase 10 nine ICP and
+depth-network configurations (Experiments 2c and 4), for 144 runs in total. Phase 10 also scores each depth
+network against the Kinect on every sequence (Experiment 2c) and benchmarks FP32, FP16 and INT8 (Experiment 3b).
 Everything below the generated marker is produced by `scripts/make_report.py` from the JSON files
-that `scripts/run_experiments.py` writes. Those files and the benchmark log are committed in
+that `scripts/run_experiments.py` writes. Those files and the benchmark logs are committed in
 `results/phase7/`, so the report can be rebuilt without the datasets. The protocol is ADR-016 in
 [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -15,7 +17,7 @@ that `scripts/run_experiments.py` writes. Those files and the benchmark log are 
 - Timestamps associated within 20 ms; ORB/SuperPoint capped at 1000 features (512 in Experiment 1d).
 - Loop-closure vocabularies trained on fr1/xyz, so the other three sequences are unseen by them.
 - Hardware: RTX 4050 Laptop through DirectML. Release build, one run per cell.
-- No run lost tracking.
+- No run lost tracking, including the ICP-only runs.
 
 ## Findings
 
@@ -45,6 +47,7 @@ that `scripts/run_experiments.py` writes. Those files and the benchmark log are 
      - lowers the mean error by about 7%;
      - costs 2–3 points of completeness.
    - The filtered RGB-D maps sit about 1 cm from the reference (mean 0.86–1.38 cm, p90 1.6–2.9 cm).
+   - Radius outlier removal (Phase 10: fewer than 8 neighbours within 5 cm) is gentler. On the RGB-D + ICP maps it cuts the points more than 5 cm off by 18–32% (statistical removal: 48–84%) and costs 0.2–0.7 points of completeness (statistical: 1.7–3.0).
    - RGB-only maps are a different class: 34–60% of points are more than 5 cm off and completeness is 40–71%. Outlier removal barely helps, because the error is a smooth depth distortion, not isolated outliers.
 6. **fr2/xyz Kinect depth appears to read about 3.5% too far.**
    - All eight Kinect-depth configurations have a Sim(3) scale of 0.961–0.966 on fr2/xyz. With the backend, the other sequences come out at 0.98–1.01.
@@ -58,7 +61,7 @@ that `scripts/run_experiments.py` writes. Those files and the benchmark log are 
      - full SuperPoint RGB-D: 41 ms (24 FPS)
      - full RGB-only: 90 ms (11 FPS)
    - On fr3/office the depth network takes 39 of the RGB-only system's 77 ms, and the backend about 20 ms amortized.
-   - DirectML is 25–30× faster than the CPU for both models at 518×392 and 640×480.
+   - In the Phase 7 benchmark DirectML was 25–30× faster than the CPU for both models at 518×392 and 640×480. The Phase 10 benchmark measured the same DirectML times but a CPU 2.5–4× faster, so 6–12× (Experiment 3b): the CPU's speed on this laptop differs between sessions.
 8. **LightGlue (Phase 8) makes SuperPoint odometry better, but not the full system.**
    - **Odometry, Kinect depth:** −18% ATE (geometric mean over sequences).
      - fr1/desk improves from 8.95 to 4.14 cm and fr1/xyz from 6.88 to 4.56 cm. On fr1/desk, SuperPoint odometry now beats ORB (5.00 cm).
@@ -106,13 +109,49 @@ that `scripts/run_experiments.py` writes. Those files and the benchmark log are 
    - The estimate errors and autocorrelations are recorded in the A = 1 odometry metrics (`keyframe_depth_scale`: `estimate_log_error`, `raw_autocorrelation`; Experiment 2b). Those four runs were repeated to record them, and the repeat reproduced every ATE and keyframe count exactly.
    - The aligned runs took 80–114 ms per frame, against 60–90 ms for the Phase 7 runs made on another day. The alignment itself adds one median over the inliers per frame. Repeating the A = 1 odometry runs gave identical trajectories at 80 instead of 69 ms per frame, so these timings vary between runs and are not an alignment cost.
 
+10. **ICP on the depth images (Phase 10) does not improve tracking on average.**
+   - `--icp refine` replaces each PnP pose with point-to-plane ICP of the frame's depth against its keyframe's, started from the PnP pose (Experiment 4).
+   - **Odometry:** ORB +21% (geometric mean over sequences; mean 6.70 → 7.36 cm), SuperPoint +43%.
+     - It helps where PnP has a scale problem. SuperPoint on fr1/xyz goes from 6.88 to 2.39 cm, its Sim(3) scale from 0.86 to 0.98: better than the depth-edge filter's 3.11 cm (finding 3). ORB on fr1/xyz goes from 3.42 to 2.50 cm.
+     - It hurts elsewhere: ORB on fr1/desk 5.00 → 7.94 cm and fr2/xyz 1.42 → 2.75 cm; SuperPoint on fr3/office 10.19 → 39.63 cm.
+   - **Full RGB-D system:** +18% (1.63 → 1.89 cm mean), worse on every sequence by 0.02–0.55 cm. Its loops all stay within 3.7 cm and 2.2° of ground truth.
+   - **The cost is rotation.** Rotational drift (RPE over 1 s) rises on all four sequences, in odometry (ORB: fr1/desk 2.50° → 4.37°, fr3/office 0.63° → 1.37°) and in the full system (0.33–1.42° → 0.50–1.99°). Translational drift falls only on fr1/xyz. Keypoints constrain rotation through their image positions, ICP through the Kinect depth, whose noise grows with the square of the distance. That is a likely reason, not a tested one.
+   - **The fit statistics do not show it.** ICP matched 93–95% of each frame's points at 1.3–1.5 cm RMSE on every sequence, so the fallback to the PnP pose (fitness below 0.3) never triggered.
+   - **Point-to-point is worse than point-to-plane** everywhere: +106% for ORB odometry, at 74 instead of 46 ms per frame.
+   - **ICP alone** (`--icp only`: no features, started from a constant-velocity guess) was never lost, at 13.77 cm mean ATE (+153% over ORB with PnP). On fr3/office it nearly matches ORB (17.97 vs 16.96 cm). Point-to-point ICP alone: 34.16 cm.
+   - **Cost:** refinement adds about 35 ms per frame to ORB odometry (10.9 → 45.6 ms); tracking takes 22–42 ms p50.
+   - **Verdict:** ICP stays off by default (`--icp off`).
+
+11. **The larger depth network (ViT-B) is the largest gain for the RGB-only system so far (Phase 10).**
+   - Depth Anything V2-B metric indoor stands in for ZoeDepth, which has no ONNX export (ADR-019). Against the Kinect, on every 10th frame (Experiment 2c):
+     - after a per-frame scale and shift, AbsRel 0.054 instead of ViT-S's 0.067 (δ<1.25: 0.969 vs 0.949);
+     - raw, AbsRel 0.28 instead of 0.40. It reads 1.18–1.34× too far instead of 1.18–1.59× (median per-frame scale 0.75–0.85 vs 0.63–0.85), and its scale is steadier: a CV across frames of 5–13% instead of 8–14%.
+   - **Full RGB-only system:** −30% (8.62 → 6.84 cm mean), better on all four sequences (fr1/desk 7.27 → 4.16 cm, fr2/xyz 4.33 → 2.46 cm).
+     - Loop edges more than 10 cm off fall from 54 to 34.
+     - The maps' mean error falls on every sequence (fr1/desk 9.79 → 5.91 cm). Completeness rises on fr1 and falls on fr2/xyz (59% → 49%) and fr3/office (71% → 69%).
+   - **Odometry:** −2%, within noise.
+   - **Cost:** 88 instead of 34 ms of inference on DirectML and 1.1 instead of 0.4 GB of GPU memory. The full system takes 159 instead of 90 ms per frame (6 FPS sequential). The weights are licensed CC-BY-NC-4.0 (non-commercial).
+   - **MiDaS v2.1 small** takes 4 ms, but its error after the per-frame fit is about twice ViT-S's (AbsRel 0.129, δ<1.25 0.82). It predicts relative inverse depth with no metric scale, so it cannot drive tracking.
+   - **Verdict:** ViT-S stays the default. `--depth-model da2-b` is the more accurate option when time, memory and the licence allow.
+
+12. **Reduced precision keeps the accuracy but rarely saves time on this hardware (Phase 10).**
+   - **Accuracy.** FP16 Depth Anything V2-S matches FP32 to 0.001 AbsRel on every sequence. INT8 is within 0.005 (mean 0.068 vs 0.067; Experiment 2c).
+   - **FP16 on DirectML** (Experiment 3b):
+     - SuperPoint runs 2.1× faster (4.2 vs 8.9 ms) in about a third less GPU memory.
+     - Depth Anything V2-S runs about 5× slower (161–168 vs 34 ms), also in about a third less GPU memory. Why was not investigated.
+     - With FP16 depth, odometry takes 319 instead of 60 ms per frame. Its ATE differs from FP32 by +10% although the depth agrees to 0.001 AbsRel, which shows how far a small numerical change moves a single run's ATE.
+   - **FP16 on the CPU** runs at FP32 speed for SuperPoint and at half speed for Depth Anything.
+   - **INT8** (dynamic quantization) is slower everywhere. On the CPU it is 2.5× slower for Depth Anything (513 vs 207 ms) and 11× for SuperPoint (1161 vs 103 ms). On DirectML it takes 37.5 vs 33.6 ms and 19.9 vs 8.9 ms. It saves memory: 247 instead of 283 MB of RAM on the CPU, and 270 instead of 408 MB of GPU memory for Depth Anything.
+   - **Verdict:** FP32 stays the default. FP16 SuperPoint on DirectML is the only faster variant; only `neuroslam_bench` loads it so far.
+
 **Caveats.**
 - Each cell is a single run. Phase 1 measured run-to-run changes of up to about 0.7 cm on fr1/xyz. The findings above rest on effects that are large or consistent across sequences, not on single sub-centimetre differences.
 - The map reference uses Kinect depth, so it shares the sensor's noise and the fr2 scale bias. For RGB-D maps the score mostly measures pose quality, not absolute geometry.
 - All four sequences are indoor TUM Kinect v1 data; outdoor or other sensors are untested.
+- CPU timings differ between sessions on this laptop: the Phase 10 benchmark's CPU was 2.5–4× faster than Phase 7's for the same models, while the GPU times agreed within 4%. Compare CPU times within one table.
 
 <!-- BEGIN GENERATED -->
-_Generated by `scripts/make_report.py` from `results/phase7/` (108 runs). Frames per sequence:
+_Generated by `scripts/make_report.py` from `results/phase7/` (144 runs). Frames per sequence:
 fr1/xyz 792, fr1/desk 573, fr2/xyz 3615, fr3/office 2488._
 
 ### Results table (ATE RMSE in cm, one run per cell)
@@ -149,6 +188,15 @@ processing time without disk loading, averaged over the sequences.
 | SuperPoint + network depth, scale chained (1), odometry | Sim(3) | 5.67 | 21.31 | 3.03 | 86.63 | 29.16 | 80.4 |
 | SuperPoint + network depth, scale aligned (0.5), BA + loops | Sim(3) | 1.56 | 7.53 | 4.66 | 21.94 | 8.92 | 114.5 |
 | SuperPoint + network depth, scale chained (1), BA + loops | Sim(3) | 1.49 | 12.20 | 2.52 | 20.19 | 9.10 | 113.8 |
+| ORB, PnP + ICP (point-to-plane), odometry | SE(3) | 2.50 | 7.94 | 2.75 | 16.23 | 7.36 | 45.6 |
+| ORB, PnP + ICP (point-to-point), odometry | SE(3) | 5.23 | 11.50 | 2.92 | 42.61 | 15.56 | 73.6 |
+| SuperPoint, PnP + ICP (point-to-plane), odometry | SE(3) | 2.39 | 14.97 | 2.75 | 39.63 | 14.94 | 54.8 |
+| ICP only (point-to-plane), odometry | SE(3) | 15.05 | 18.69 | 3.36 | 17.97 | 13.77 | 30.9 |
+| ICP only (point-to-point), odometry | SE(3) | 15.70 | 37.55 | 7.52 | 75.87 | 34.16 | 56.9 |
+| Full RGB-D + ICP (point-to-plane), BA + loops | SE(3) | 1.68 | 2.06 | 1.70 | 2.13 | 1.89 | 74.0 |
+| SuperPoint + network depth (ViT-S FP16), odometry | Sim(3) | 4.59 | 14.07 | 4.00 | 63.41 | 21.52 | 318.6 |
+| SuperPoint + network depth (ViT-B), odometry | Sim(3) | 4.20 | 10.89 | 3.73 | 60.35 | 19.79 | 126.8 |
+| SuperPoint + network depth (ViT-B), BA + loops | Sim(3) | 1.41 | 4.16 | 2.46 | 19.33 | 6.84 | 158.7 |
 
 ![ATE by configuration and sequence](figures/ablation_ate.png)
 
@@ -290,6 +338,35 @@ map-filtering ablation below:
 | fr2/xyz | 12.20 cm | 12.22 cm | 12.36 cm | 59.1% | 54.7% | 49.4% |
 | fr3/office | 10.45 cm | 10.90 cm | 10.90 cm | 70.5% | 63.6% | 70.2% |
 
+### Experiment 2c (Phase 10): depth networks
+Every model predicts every 10th frame of each sequence (749 frames per model in all) and is
+scored against the Kinect (`neuroslam_bench --depth-eval`). The common protocol fits a least-squares scale
+and shift to the inverse depth of each frame, the only fair one for MiDaS, whose output is relative inverse
+depth; the metric models are also scored raw and with one median scale per frame. INT8 (dynamic
+quantization, a CPU format) is compared with the FP32 model on the CPU; it also runs under DirectML
+(Experiment 3b). Latency is inference only, memory the growth of the process from before loading the model
+to after the last frame.
+
+| Model | Device | Output | AbsRel fr1/xyz | AbsRel fr1/desk | AbsRel fr2/xyz | AbsRel fr3/office | Mean AbsRel | Mean δ<1.25 | Median-scaled AbsRel | Raw AbsRel | Inference p50 | RAM | GPU memory |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Depth Anything V2-S (metric indoor) | DirectML | metric | 0.057 | 0.069 | 0.061 | 0.079 | 0.067 | 0.949 | 0.079 | 0.403 | 33.7 ms | 368 MB | 408 MB |
+| Depth Anything V2-S, FP16 | DirectML | metric | 0.057 | 0.069 | 0.061 | 0.079 | 0.067 | 0.950 | 0.079 | 0.406 | 167.5 ms | 190 MB | 259 MB |
+| Depth Anything V2-B (metric indoor) | DirectML | metric | 0.047 | 0.045 | 0.054 | 0.069 | 0.054 | 0.969 | 0.065 | 0.279 | 87.7 ms | 461 MB | 1109 MB |
+| MiDaS v2.1 small (relative) | DirectML | relative inverse | 0.094 | 0.144 | 0.121 | 0.158 | 0.129 | 0.817 | – | – | 4.0 ms | 171 MB | 302 MB |
+| Depth Anything V2-S | CPU | metric | 0.057 | 0.069 | 0.061 | 0.079 | 0.067 | 0.949 | 0.079 | 0.403 | 211.0 ms | 285 MB | 0 MB |
+| Depth Anything V2-S, INT8 | CPU | metric | 0.058 | 0.071 | 0.060 | 0.084 | 0.068 | 0.948 | 0.081 | 0.423 | 514.1 ms | 228 MB | 0 MB |
+
+Tracking with each network's depth (SuperPoint, RGB only). MiDaS cannot drive tracking: it has no metric
+scale at all, not even a consistent one between frames.
+
+| System (SuperPoint) | Depth network | fr1/xyz | fr1/desk | fr2/xyz | fr3/office | Mean | Change vs ViT-S | ms / frame | Keyframes (all sequences) |
+|---|---|---|---|---|---|---|---|---|---|
+| Odometry, network depth (Sim(3)) | ViT-S | 3.64 | 13.65 | 3.79 | 58.75 | 19.96 | – | 60.0 | 635 |
+|  | ViT-S, FP16 | 4.59 | 14.07 | 4.00 | 63.41 | 21.52 | +10% | 318.6 | 639 |
+|  | ViT-B | 4.20 | 10.89 | 3.73 | 60.35 | 19.79 | -2% | 126.8 | 587 |
+| BA + loops, network depth (Sim(3)) | ViT-S | 1.72 | 7.27 | 4.33 | 21.15 | 8.62 | – | 90.4 | 635 |
+|  | ViT-B | 1.41 | 4.16 | 2.46 | 19.33 | 6.84 | -30% | 158.7 | 587 |
+
 ### Experiment 3: CPU vs DirectML inference
 `neuroslam_bench` (50 iterations on the first fr1/desk frame; the inputs are fixed-size, so the numbers
 do not depend on the sequence). LightGlue matches that frame with frame 10, using the SuperPoint
@@ -319,6 +396,71 @@ GPU inference inside the full runs, per sequence (from the odometry runs):
 | fr2/xyz | 12.2 / 13.5 ms | 34.1 / 35.9 ms | 39.1 / 46.5 ms | 20.6 / 23.7 ms |
 | fr3/office | 11.8 / 13.1 ms | 34.1 / 37.4 ms | 39.7 / 46.2 ms | 19.7 / 22.0 ms |
 
+### Experiment 3b (Phase 10): FP32, FP16 and INT8
+`scripts/convert_models.py` converts SuperPoint and Depth Anything V2-S to FP16 (weights and arithmetic, FP32
+inputs and outputs) and INT8 (dynamic quantization of the weights; activations are quantized at run time).
+One `neuroslam_bench` process per model and device (`bench_precision.log`), so "RAM" and "GPU memory" are
+that model's own growth of the working set and of dedicated + shared video memory, measured after its
+timed calls. Every model ran on both devices. These CPU rows are 2.5–4× faster than the Phase 7 benchmark's
+for the same FP32 models (Experiment 3: SuperPoint 260 vs 103 ms, Depth Anything V2-S 846 vs 207 ms), while
+the DirectML rows agree within 4%. This laptop's CPU speed differs between sessions, so compare CPU rows
+within one table only.
+
+| Model | Input | CPU p50 / p95 | CPU RAM | DirectML p50 / p95 | DirectML RAM | DirectML GPU memory |
+|---|---|---|---|---|---|---|
+| superpoint | 640x480 | 103.2 / 108.6 ms | 349 MB | 8.9 / 9.7 ms | 270 MB | 404 MB |
+| superpoint-fp16 | 640x480 | 101.4 / 107.0 ms | 352 MB | 4.2 / 4.5 ms | 330 MB | 259 MB |
+| superpoint-int8 | 640x480 | 1160.8 / 1195.5 ms | 578 MB | 19.9 / 21.1 ms | 348 MB | 389 MB |
+| depth-v2-s | 518x392 | 206.8 / 215.0 ms | 283 MB | 33.6 / 34.0 ms | 367 MB | 408 MB |
+| depth-v2-s-fp16 | 518x392 | 416.4 / 439.2 ms | 350 MB | 161.4 / 188.4 ms | 342 MB | 259 MB |
+| depth-v2-s-int8 | 518x392 | 512.8 / 534.4 ms | 247 MB | 37.5 / 37.8 ms | 369 MB | 270 MB |
+| depth-v2-b | 518x392 | 636.9 / 665.1 ms | 712 MB | 89.3 / 92.2 ms | 639 MB | 1109 MB |
+| midas-s | 256x256 | 18.6 / 19.4 ms | 137 MB | 3.9 / 4.8 ms | 336 MB | 302 MB |
+
+### Experiment 4 (Phase 10): ICP on the depth images (Kinect depth, ATE SE(3), cm)
+`--icp refine` refines each PnP pose by ICP of the frame's depth against its keyframe's; `--icp only` drops
+feature matching and starts ICP from a constant-velocity guess. Both clouds are the depth sampled every 4
+pixels and voxel-downsampled to 2 cm, matched by nearest neighbour within 5 cm (refine) or 10 cm (only).
+
+| System | Tracking | fr1/xyz | fr1/desk | fr2/xyz | fr3/office | Mean | Change vs PnP | ms / frame | Keyframes (all sequences) |
+|---|---|---|---|---|---|---|---|---|---|
+| ORB odometry | PnP | 3.42 | 5.00 | 1.42 | 16.96 | 6.70 | – | 10.9 | 457 |
+|  | PnP + ICP, point-to-plane | 2.50 | 7.94 | 2.75 | 16.23 | 7.36 | +21% | 45.6 | 457 |
+|  | PnP + ICP, point-to-point | 5.23 | 11.50 | 2.92 | 42.61 | 15.56 | +106% | 73.6 | 453 |
+|  | ICP only, point-to-plane | 15.05 | 18.69 | 3.36 | 17.97 | 13.77 | +153% | 30.9 | 428 |
+|  | ICP only, point-to-point | 15.70 | 37.55 | 7.52 | 75.87 | 34.16 | +434% | 56.9 | 394 |
+| SuperPoint odometry | PnP | 6.88 | 8.95 | 1.51 | 10.19 | 6.88 | – | 21.1 | 485 |
+|  | PnP + ICP, point-to-plane | 2.39 | 14.97 | 2.75 | 39.63 | 14.94 | +43% | 54.8 | 486 |
+| Full RGB-D, BA + loops | PnP | 1.13 | 1.69 | 1.60 | 2.11 | 1.63 | – | 41.2 | 516 |
+|  | PnP + ICP, point-to-plane | 1.68 | 2.06 | 1.70 | 2.13 | 1.89 | +18% | 74.0 | 520 |
+
+"ICP pose used" counts the frames whose pose came from ICP (refine falls back to the PnP pose below a
+fitness of 0.3; ICP only is lost there). Fitness is the share of the frame's points with a match, RMSE
+their point-to-point distance.
+
+| Sequence | Configuration | ICP pose used | Fitness | RMSE | Keyframes | Tracking p50 / p95 |
+|---|---|---|---|---|---|---|
+| fr1/xyz | ORB | – | – | – | 75 | 3.5 / 5.6 ms |
+| fr1/xyz | ORB, PnP + ICP (point-to-plane) | 100.0% | 0.927 | 1.29 cm | 76 | 21.7 / 66.5 ms |
+| fr1/xyz | ORB, PnP + ICP (point-to-point) | 100.0% | 0.933 | 1.29 cm | 75 | 46.5 / 98.0 ms |
+| fr1/xyz | ICP only (point-to-plane) | 100.0% | 0.963 | 1.80 cm | 67 | 15.7 / 59.4 ms |
+| fr1/xyz | ICP only (point-to-point) | 100.0% | 0.964 | 1.89 cm | 56 | 36.7 / 83.7 ms |
+| fr1/desk | ORB | – | – | – | 102 | 3.6 / 6.6 ms |
+| fr1/desk | ORB, PnP + ICP (point-to-plane) | 100.0% | 0.935 | 1.34 cm | 99 | 30.0 / 94.7 ms |
+| fr1/desk | ORB, PnP + ICP (point-to-point) | 100.0% | 0.940 | 1.35 cm | 98 | 58.7 / 126.9 ms |
+| fr1/desk | ICP only (point-to-plane) | 100.0% | 0.969 | 1.87 cm | 85 | 22.8 / 83.0 ms |
+| fr1/desk | ICP only (point-to-point) | 100.0% | 0.955 | 1.98 cm | 75 | 49.7 / 113.5 ms |
+| fr2/xyz | ORB | – | – | – | 65 | 3.3 / 4.3 ms |
+| fr2/xyz | ORB, PnP + ICP (point-to-plane) | 100.0% | 0.938 | 1.55 cm | 63 | 31.0 / 82.0 ms |
+| fr2/xyz | ORB, PnP + ICP (point-to-point) | 100.0% | 0.941 | 1.51 cm | 66 | 52.2 / 93.1 ms |
+| fr2/xyz | ICP only (point-to-plane) | 100.0% | 0.975 | 2.00 cm | 64 | 23.4 / 82.0 ms |
+| fr2/xyz | ICP only (point-to-point) | 100.0% | 0.978 | 2.01 cm | 61 | 42.9 / 85.4 ms |
+| fr3/office | ORB | – | – | – | 215 | 3.3 / 4.0 ms |
+| fr3/office | ORB, PnP + ICP (point-to-plane) | 100.0% | 0.950 | 1.46 cm | 219 | 41.8 / 115.2 ms |
+| fr3/office | ORB, PnP + ICP (point-to-point) | 100.0% | 0.950 | 1.45 cm | 214 | 100.2 / 164.9 ms |
+| fr3/office | ICP only (point-to-plane) | 100.0% | 0.978 | 1.86 cm | 212 | 32.2 / 102.2 ms |
+| fr3/office | ICP only (point-to-point) | 100.0% | 0.980 | 1.87 cm | 202 | 85.6 / 157.1 ms |
+
 ### Ablations: RGB-D system (ATE SE(3), cm)
 "Change vs full" is the geometric mean over sequences of ATE / ATE(full) − 1.
 
@@ -340,6 +482,9 @@ GPU inference inside the full runs, per sequence (from the odometry runs):
 | − neural depth (Kinect depth instead) | 1.21 | 1.60 | 0.60 | 1.91 | 1.33 | -79% |
 
 ### Ablation: point-cloud filtering (map vs ground-truth reference)
+Statistical outlier removal drops points whose mean distance to their 16 nearest neighbours is more than
+2 standard deviations above the cloud's mean (the exported map); radius outlier removal (Phase 10) drops
+points with fewer than 8 others within 5 cm.
 Reference: the same keyframes placed with ground-truth poses and back-projected
 with Kinect depth (stride 4, ≤ 4 m), 1 cm voxel grid. Maps are aligned with the
 trajectory's ATE alignment. Error = distance from each map point to the nearest
@@ -351,40 +496,72 @@ count many times), so compare the two filtered rows with each other.
 |---|---|---|---|---|---|---|---|
 | fr1/xyz | RGB-D (SE(3)) | no filtering | 982,995 | 0.67 cm | 1.10 cm | 0.24% | 97.8% |
 | fr1/xyz | RGB-D (SE(3)) | 1 cm voxel grid | 193,687 | 1.11 cm | 2.27 cm | 1.17% | 97.8% |
-| fr1/xyz | RGB-D (SE(3)) | voxel + outlier removal | 184,875 | 1.02 cm | 2.04 cm | 0.43% | 95.0% |
+| fr1/xyz | RGB-D (SE(3)) | voxel + statistical outlier removal | 184,875 | 1.02 cm | 2.04 cm | 0.43% | 95.0% |
+| fr1/xyz | RGB-D + ICP (SE(3)) | no filtering | 1,066,844 | 0.66 cm | 1.03 cm | 0.29% | 97.9% |
+| fr1/xyz | RGB-D + ICP (SE(3)) | 1 cm voxel grid | 220,758 | 1.12 cm | 2.29 cm | 1.36% | 97.9% |
+| fr1/xyz | RGB-D + ICP (SE(3)) | voxel + statistical outlier removal | 209,738 | 1.02 cm | 2.05 cm | 0.71% | 94.9% |
+| fr1/xyz | RGB-D + ICP (SE(3)) | voxel + radius outlier removal | 218,199 | 1.09 cm | 2.21 cm | 1.08% | 97.2% |
 | fr1/xyz | RGB-only (Sim(3)) | no filtering | 1,831,860 | 4.13 cm | 10.46 cm | 28.01% | 75.6% |
 | fr1/xyz | RGB-only (Sim(3)) | 1 cm voxel grid | 1,056,095 | 5.20 cm | 12.93 cm | 36.16% | 75.6% |
-| fr1/xyz | RGB-only (Sim(3)) | voxel + outlier removal | 1,000,375 | 4.81 cm | 11.92 cm | 34.14% | 70.4% |
+| fr1/xyz | RGB-only (Sim(3)) | voxel + statistical outlier removal | 1,000,375 | 4.81 cm | 11.92 cm | 34.14% | 70.4% |
 | fr1/xyz | RGB-only + LightGlue (Sim(3)) | no filtering | 1,788,374 | 4.25 cm | 10.21 cm | 29.78% | 76.4% |
 | fr1/xyz | RGB-only + LightGlue (Sim(3)) | 1 cm voxel grid | 1,046,279 | 5.21 cm | 12.61 cm | 37.13% | 76.4% |
-| fr1/xyz | RGB-only + LightGlue (Sim(3)) | voxel + outlier removal | 989,833 | 4.83 cm | 11.50 cm | 35.18% | 69.8% |
+| fr1/xyz | RGB-only + LightGlue (Sim(3)) | voxel + statistical outlier removal | 989,833 | 4.83 cm | 11.50 cm | 35.18% | 69.8% |
+| fr1/xyz | RGB-only, ViT-B depth (Sim(3)) | no filtering | 1,601,281 | 3.51 cm | 8.62 cm | 22.79% | 84.1% |
+| fr1/xyz | RGB-only, ViT-B depth (Sim(3)) | 1 cm voxel grid | 706,453 | 5.07 cm | 12.44 cm | 35.38% | 84.1% |
+| fr1/xyz | RGB-only, ViT-B depth (Sim(3)) | voxel + statistical outlier removal | 672,492 | 4.68 cm | 11.31 cm | 33.38% | 77.0% |
+| fr1/xyz | RGB-only, ViT-B depth (Sim(3)) | voxel + radius outlier removal | 688,854 | 4.85 cm | 11.78 cm | 34.30% | 79.3% |
 | fr1/desk | RGB-D (SE(3)) | no filtering | 1,598,571 | 0.72 cm | 1.26 cm | 0.19% | 97.9% |
 | fr1/desk | RGB-D (SE(3)) | 1 cm voxel grid | 518,068 | 1.01 cm | 1.94 cm | 0.59% | 97.9% |
-| fr1/desk | RGB-D (SE(3)) | voxel + outlier removal | 496,058 | 0.94 cm | 1.77 cm | 0.20% | 96.1% |
+| fr1/desk | RGB-D (SE(3)) | voxel + statistical outlier removal | 496,058 | 0.94 cm | 1.77 cm | 0.20% | 96.1% |
+| fr1/desk | RGB-D + ICP (SE(3)) | no filtering | 1,568,935 | 0.71 cm | 1.22 cm | 0.20% | 98.3% |
+| fr1/desk | RGB-D + ICP (SE(3)) | 1 cm voxel grid | 513,986 | 1.00 cm | 1.91 cm | 0.60% | 98.3% |
+| fr1/desk | RGB-D + ICP (SE(3)) | voxel + statistical outlier removal | 491,710 | 0.93 cm | 1.75 cm | 0.26% | 96.6% |
+| fr1/desk | RGB-D + ICP (SE(3)) | voxel + radius outlier removal | 511,213 | 0.98 cm | 1.88 cm | 0.49% | 98.1% |
 | fr1/desk | RGB-only (Sim(3)) | no filtering | 2,859,581 | 9.43 cm | 21.80 cm | 58.75% | 43.6% |
 | fr1/desk | RGB-only (Sim(3)) | 1 cm voxel grid | 2,180,706 | 10.50 cm | 24.83 cm | 61.55% | 43.6% |
-| fr1/desk | RGB-only (Sim(3)) | voxel + outlier removal | 2,073,301 | 9.79 cm | 22.63 cm | 60.07% | 40.5% |
+| fr1/desk | RGB-only (Sim(3)) | voxel + statistical outlier removal | 2,073,301 | 9.79 cm | 22.63 cm | 60.07% | 40.5% |
 | fr1/desk | RGB-only + LightGlue (Sim(3)) | no filtering | 2,783,697 | 10.25 cm | 22.94 cm | 63.22% | 41.7% |
 | fr1/desk | RGB-only + LightGlue (Sim(3)) | 1 cm voxel grid | 2,131,639 | 11.33 cm | 26.29 cm | 65.39% | 41.7% |
-| fr1/desk | RGB-only + LightGlue (Sim(3)) | voxel + outlier removal | 2,027,841 | 10.66 cm | 23.96 cm | 64.10% | 38.1% |
+| fr1/desk | RGB-only + LightGlue (Sim(3)) | voxel + statistical outlier removal | 2,027,841 | 10.66 cm | 23.96 cm | 64.10% | 38.1% |
+| fr1/desk | RGB-only, ViT-B depth (Sim(3)) | no filtering | 2,415,783 | 4.56 cm | 14.34 cm | 23.07% | 67.7% |
+| fr1/desk | RGB-only, ViT-B depth (Sim(3)) | 1 cm voxel grid | 1,474,949 | 6.44 cm | 19.79 cm | 33.94% | 67.7% |
+| fr1/desk | RGB-only, ViT-B depth (Sim(3)) | voxel + statistical outlier removal | 1,409,948 | 5.91 cm | 18.43 cm | 31.85% | 63.0% |
+| fr1/desk | RGB-only, ViT-B depth (Sim(3)) | voxel + radius outlier removal | 1,455,122 | 6.25 cm | 19.37 cm | 33.30% | 65.8% |
 | fr2/xyz | RGB-D (SE(3)) | no filtering | 824,883 | 0.89 cm | 1.71 cm | 0.56% | 96.2% |
 | fr2/xyz | RGB-D (SE(3)) | 1 cm voxel grid | 193,912 | 1.48 cm | 3.09 cm | 2.33% | 96.2% |
-| fr2/xyz | RGB-D (SE(3)) | voxel + outlier removal | 186,074 | 1.38 cm | 2.87 cm | 1.17% | 93.2% |
+| fr2/xyz | RGB-D (SE(3)) | voxel + statistical outlier removal | 186,074 | 1.38 cm | 2.87 cm | 1.17% | 93.2% |
+| fr2/xyz | RGB-D + ICP (SE(3)) | no filtering | 800,740 | 0.88 cm | 1.67 cm | 0.42% | 97.2% |
+| fr2/xyz | RGB-D + ICP (SE(3)) | 1 cm voxel grid | 186,414 | 1.43 cm | 2.97 cm | 1.81% | 97.2% |
+| fr2/xyz | RGB-D + ICP (SE(3)) | voxel + statistical outlier removal | 178,845 | 1.32 cm | 2.74 cm | 0.53% | 94.6% |
+| fr2/xyz | RGB-D + ICP (SE(3)) | voxel + radius outlier removal | 184,491 | 1.39 cm | 2.90 cm | 1.31% | 96.5% |
 | fr2/xyz | RGB-only (Sim(3)) | no filtering | 1,349,792 | 10.28 cm | 28.87 cm | 52.91% | 64.6% |
 | fr2/xyz | RGB-only (Sim(3)) | 1 cm voxel grid | 861,860 | 13.24 cm | 35.29 cm | 61.66% | 64.6% |
-| fr2/xyz | RGB-only (Sim(3)) | voxel + outlier removal | 824,772 | 12.20 cm | 32.67 cm | 60.22% | 59.1% |
+| fr2/xyz | RGB-only (Sim(3)) | voxel + statistical outlier removal | 824,772 | 12.20 cm | 32.67 cm | 60.22% | 59.1% |
 | fr2/xyz | RGB-only + LightGlue (Sim(3)) | no filtering | 1,382,852 | 10.99 cm | 29.11 cm | 58.71% | 59.1% |
 | fr2/xyz | RGB-only + LightGlue (Sim(3)) | 1 cm voxel grid | 892,354 | 13.62 cm | 35.13 cm | 64.62% | 59.1% |
-| fr2/xyz | RGB-only + LightGlue (Sim(3)) | voxel + outlier removal | 854,605 | 12.59 cm | 32.43 cm | 63.28% | 55.5% |
+| fr2/xyz | RGB-only + LightGlue (Sim(3)) | voxel + statistical outlier removal | 854,605 | 12.59 cm | 32.43 cm | 63.28% | 55.5% |
+| fr2/xyz | RGB-only, ViT-B depth (Sim(3)) | no filtering | 1,362,339 | 8.56 cm | 23.26 cm | 46.90% | 54.7% |
+| fr2/xyz | RGB-only, ViT-B depth (Sim(3)) | 1 cm voxel grid | 749,811 | 11.87 cm | 29.79 cm | 60.99% | 54.7% |
+| fr2/xyz | RGB-only, ViT-B depth (Sim(3)) | voxel + statistical outlier removal | 719,900 | 11.12 cm | 28.05 cm | 59.71% | 49.1% |
+| fr2/xyz | RGB-only, ViT-B depth (Sim(3)) | voxel + radius outlier removal | 724,246 | 11.21 cm | 28.26 cm | 59.89% | 50.0% |
 | fr3/office | RGB-D (SE(3)) | no filtering | 4,072,342 | 0.73 cm | 1.28 cm | 0.08% | 99.7% |
 | fr3/office | RGB-D (SE(3)) | 1 cm voxel grid | 1,298,609 | 0.92 cm | 1.77 cm | 0.26% | 99.7% |
-| fr3/office | RGB-D (SE(3)) | voxel + outlier removal | 1,242,497 | 0.86 cm | 1.61 cm | 0.01% | 97.7% |
+| fr3/office | RGB-D (SE(3)) | voxel + statistical outlier removal | 1,242,497 | 0.86 cm | 1.61 cm | 0.01% | 97.7% |
+| fr3/office | RGB-D + ICP (SE(3)) | no filtering | 4,104,396 | 0.68 cm | 1.14 cm | 0.10% | 99.5% |
+| fr3/office | RGB-D + ICP (SE(3)) | 1 cm voxel grid | 1,272,977 | 0.90 cm | 1.71 cm | 0.31% | 99.5% |
+| fr3/office | RGB-D + ICP (SE(3)) | voxel + statistical outlier removal | 1,218,898 | 0.84 cm | 1.55 cm | 0.05% | 97.5% |
+| fr3/office | RGB-D + ICP (SE(3)) | voxel + radius outlier removal | 1,264,817 | 0.89 cm | 1.68 cm | 0.21% | 99.2% |
 | fr3/office | RGB-only (Sim(3)) | no filtering | 5,206,746 | 10.71 cm | 23.62 cm | 59.71% | 75.7% |
 | fr3/office | RGB-only (Sim(3)) | 1 cm voxel grid | 4,205,038 | 11.15 cm | 24.68 cm | 59.99% | 75.7% |
-| fr3/office | RGB-only (Sim(3)) | voxel + outlier removal | 4,036,629 | 10.45 cm | 23.21 cm | 58.97% | 70.5% |
+| fr3/office | RGB-only (Sim(3)) | voxel + statistical outlier removal | 4,036,629 | 10.45 cm | 23.21 cm | 58.97% | 70.5% |
 | fr3/office | RGB-only + LightGlue (Sim(3)) | no filtering | 5,026,021 | 10.89 cm | 23.73 cm | 61.29% | 76.1% |
 | fr3/office | RGB-only + LightGlue (Sim(3)) | 1 cm voxel grid | 4,077,932 | 11.25 cm | 24.52 cm | 61.20% | 76.1% |
-| fr3/office | RGB-only + LightGlue (Sim(3)) | voxel + outlier removal | 3,915,775 | 10.59 cm | 23.22 cm | 60.35% | 70.0% |
+| fr3/office | RGB-only + LightGlue (Sim(3)) | voxel + statistical outlier removal | 3,915,775 | 10.59 cm | 23.22 cm | 60.35% | 70.0% |
+| fr3/office | RGB-only, ViT-B depth (Sim(3)) | no filtering | 4,880,739 | 9.45 cm | 21.84 cm | 55.89% | 73.5% |
+| fr3/office | RGB-only, ViT-B depth (Sim(3)) | 1 cm voxel grid | 3,637,486 | 9.91 cm | 22.99 cm | 56.78% | 73.5% |
+| fr3/office | RGB-only, ViT-B depth (Sim(3)) | voxel + statistical outlier removal | 3,487,768 | 9.14 cm | 21.56 cm | 55.53% | 68.7% |
+| fr3/office | RGB-only, ViT-B depth (Sim(3)) | voxel + radius outlier removal | 3,583,873 | 9.63 cm | 22.42 cm | 56.31% | 71.4% |
 
 ### Loop closures (accepted loops; edges checked against ground truth)
 Each accepted loop's relative pose is compared with the ground-truth relative pose.
@@ -402,9 +579,11 @@ error does not depend on scale.
 | SuperPoint + LightGlue, BA + loops | 30 (0 > 10 cm; max 4.4 cm, 2.9°) | 29 (0 > 10 cm; max 3.8 cm, 2.7°) | 59 (0 > 10 cm; max 3.8 cm, 1.5°) | 45 (0 > 10 cm; max 6.7 cm, 2.0°) |
 | SuperPoint 512 keypoints, BA + loops | 30 (0 > 10 cm; max 4.3 cm, 2.5°) | 17 (0 > 10 cm; max 3.5 cm, 1.8°) | 58 (0 > 10 cm; max 4.2 cm, 1.0°) | 30 (0 > 10 cm; max 3.1 cm, 0.8°) |
 | SuperPoint 512 keypoints + LightGlue, BA + loops | 28 (0 > 10 cm; max 4.0 cm, 2.6°) | 28 (0 > 10 cm; max 3.9 cm, 2.3°) | 59 (0 > 10 cm; max 3.2 cm, 1.0°) | 46 (0 > 10 cm; max 6.4 cm, 1.7°) |
+| Full RGB-D + ICP (point-to-plane), BA + loops | 30 (0 > 10 cm; max 3.7 cm, 2.2°) | 20 (0 > 10 cm; max 2.8 cm, 1.6°) | 56 (0 > 10 cm; max 3.3 cm, 1.4°) | 28 (0 > 10 cm; max 2.9 cm, 0.9°) |
 | **Full RGB-only**: SuperPoint + network depth, BA + loops | 36 (5 > 10 cm; max 23.9 cm, 2.5°) | 24 (18 > 10 cm; max 44.0 cm, 6.4°) | 76 (21 > 10 cm; max 47.4 cm, 3.0°) | 37 (10 > 10 cm; max 44.6 cm, 7.2°) |
 | ORB + network depth, BA + loops | 47 (14 > 10 cm; max 23.3 cm, 3.8°) | 14 (9 > 10 cm; max 38.5 cm, 11.4°) | 72 (18 > 10 cm; max 25.5 cm, 2.7°) | 40 (13 > 10 cm; max 28.5 cm, 4.7°) |
 | SuperPoint + LightGlue + network depth, BA + loops | 38 (9 > 10 cm; max 23.7 cm, 5.2°) | 45 (39 > 10 cm; max 64.8 cm, 9.7°) | 79 (24 > 10 cm; max 25.2 cm, 3.7°) | 42 (13 > 10 cm; max 56.7 cm, 9.3°) |
 | SuperPoint + network depth, scale aligned (0.5), BA + loops | 37 (9 > 10 cm; max 21.6 cm, 4.1°) | 24 (20 > 10 cm; max 43.4 cm, 6.4°) | 76 (21 > 10 cm; max 48.6 cm, 3.0°) | 34 (6 > 10 cm; max 17.5 cm, 1.5°) |
 | SuperPoint + network depth, scale chained (1), BA + loops | 34 (5 > 10 cm; max 15.0 cm, 3.3°) | 29 (24 > 10 cm; max 52.9 cm, 7.1°) | 81 (30 > 10 cm; max 30.6 cm, 3.7°) | 34 (17 > 10 cm; max 57.2 cm, 8.8°) |
+| SuperPoint + network depth (ViT-B), BA + loops | 32 (1 > 10 cm; max 10.2 cm, 2.2°) | 26 (7 > 10 cm; max 15.0 cm, 2.7°) | 78 (24 > 10 cm; max 26.0 cm, 2.4°) | 34 (2 > 10 cm; max 63.4 cm, 8.8°) |
 <!-- END GENERATED -->

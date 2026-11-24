@@ -17,8 +17,8 @@
 // split is reported separately, since the total hides where time goes. "ram"
 // and "gpu" are the growth of this process's working set and video memory
 // from before the model was loaded to after the timed calls; run one model
-// per process for clean numbers. A model a device cannot run (FP16 on the
-// CPU, INT8 on DirectML) is reported as unsupported.
+// per process for clean numbers. A model a device cannot run is reported as
+// unsupported.
 //
 // --depth-eval: each depth model (default da2-s,da2-b,midas-s; names as in
 // --depth-model) predicts every N-th frame (default 10) and is scored against
