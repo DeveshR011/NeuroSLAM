@@ -36,20 +36,20 @@ trajectories, per-stage latency and pipeline counters.*
 flowchart TD
     subgraph SRC["Sources"]
         direction LR
-        tum["TUM RGB-D replay<br/>colour + Kinect depth"]
-        cam["Webcam<br/>colour only"]
-        vid["Video file<br/>colour only"]
+        tum["TUM RGB-D<br/>colour + depth"]
+        cam["Webcam"]
+        vid["Video file"]
     end
-    subgraph PER["Perception: ONNX Runtime on the GPU"]
-        feat["Keypoints + descriptors<br/>ORB, SuperPoint or DISK"]
-        dep["Depth per pixel<br/>Kinect, or Depth Anything V2"]
+    subgraph PER["Perception, on the GPU"]
+        feat["Features<br/>ORB, SuperPoint, DISK"]
+        dep["Depth<br/>Kinect or network"]
     end
-    trk["<b>Tracking</b>, every frame<br/>match to the keyframe:<br/>ratio test or LightGlue<br/>PnP-RANSAC pose,<br/>optional ICP refinement"]
-    kf{"New<br/>keyframe?"}
-    be["<b>Backend</b>, every keyframe<br/>local bundle adjustment,<br/>loop closure: bag of words<br/>+ PnP check,<br/>pose-graph optimization"]
-    traj["Trajectory<br/>TUM format"]
-    map["Point-cloud map<br/>voxel grid, outlier removal"]
-    ev["Evaluation<br/>ATE, RPE, depth and map error"]
+    trk["Tracking<br/>match + PnP-RANSAC"]
+    kf{"Keyframe?"}
+    be["Backend<br/>BA, loop closure,<br/>pose graph"]
+    traj["Trajectory"]
+    map["Point-cloud map"]
+    ev["Evaluation<br/>ATE, RPE"]
 
     SRC --> feat & dep
     feat & dep --> trk --> kf
