@@ -33,8 +33,9 @@ trajectories, per-stage latency and pipeline counters.*
 ## How it works
 
 ```mermaid
-flowchart LR
+flowchart TD
     subgraph SRC["Sources"]
+        direction LR
         tum["TUM RGB-D replay<br/>colour + Kinect depth"]
         cam["Webcam<br/>colour only"]
         vid["Video file, MP4 / AVI<br/>colour only"]
