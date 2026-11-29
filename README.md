@@ -38,36 +38,30 @@ flowchart TD
         direction LR
         tum["TUM RGB-D replay<br/>colour + Kinect depth"]
         cam["Webcam<br/>colour only"]
-        vid["Video file, MP4 / AVI<br/>colour only"]
+        vid["Video file<br/>colour only"]
     end
-    subgraph PER["Perception, ONNX Runtime on the GPU"]
-        feat["Keypoints + descriptors<br/>ORB / SuperPoint / DISK"]
+    subgraph PER["Perception: ONNX Runtime on the GPU"]
+        feat["Keypoints + descriptors<br/>ORB, SuperPoint or DISK"]
         dep["Depth per pixel<br/>Kinect, or Depth Anything V2"]
     end
-    subgraph TRK["Tracking, every frame"]
-        match["Match against the keyframe<br/>ratio test / LightGlue"]
-        pnp["PnP-RANSAC pose<br/>optional ICP refinement"]
-        kf{"New keyframe?<br/>moved 10 cm or 10°,<br/>or fewer than 150 inliers"}
-    end
-    subgraph BE["Backend, every keyframe"]
-        ba["Local bundle adjustment<br/>8-keyframe window"]
-        loop["Loop closure<br/>bag of words + PnP check"]
-        pg["Pose-graph optimization"]
-    end
+    trk["<b>Tracking</b>, every frame<br/>match to the keyframe:<br/>ratio test or LightGlue<br/>PnP-RANSAC pose,<br/>optional ICP refinement"]
+    kf{"New<br/>keyframe?"}
+    be["<b>Backend</b>, every keyframe<br/>local bundle adjustment,<br/>loop closure: bag of words<br/>+ PnP check,<br/>pose-graph optimization"]
     traj["Trajectory<br/>TUM format"]
-    map["Point-cloud map<br/>voxel grid + outlier removal<br/>PLY / PCD"]
+    map["Point-cloud map<br/>voxel grid, outlier removal"]
     ev["Evaluation<br/>ATE, RPE, depth and map error"]
 
     SRC --> feat & dep
-    feat & dep --> match --> pnp --> kf
+    feat & dep --> trk --> kf
     kf -- "no" --> traj
-    kf -- "yes" --> ba --> loop --> pg --> traj
-    pg --> map
+    kf -- "yes" --> be
+    be --> traj & map
     traj & map --> ev
 ```
 
-Every frame gets a pose from PnP against the current keyframe. Keyframes go to the backend: bundle adjustment over a
-sliding window, then a bag-of-words query for an earlier place. A candidate loop is verified with PnP (at least 50
+Every frame gets a pose from PnP against the current keyframe. A new keyframe starts when the camera has moved 10 cm
+or 10°, or when fewer than 150 matches are inliers. Keyframes go to the backend: bundle adjustment over the newest 8,
+then a bag-of-words query for an earlier place. A candidate loop is verified with PnP (at least 50
 inliers) and added to a robust pose graph. Finally every frame's pose is re-expressed relative to its corrected
 keyframe. Without a depth sensor, the depth network gives each frame metric depth, and accuracy is reported after a
 Sim(3) fit because that depth is off in scale.
