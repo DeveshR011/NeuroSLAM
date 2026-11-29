@@ -189,8 +189,6 @@ findings.
 
 Complete: eleven phases, each ending in measured results. The roadmap opens with a table that maps every item of the
 original specification to where it is implemented. Not done:
-- EuRoC MAV and KITTI. KITTI was skipped and EuRoC was not downloaded.
-- IMU fusion, which needs IMU data such as EuRoC's.
 - A depth camera. None was available, so live tests used the laptop camera with network depth.
 - LightGlue for DISK.
 
