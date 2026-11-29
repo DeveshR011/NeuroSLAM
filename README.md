@@ -1,118 +1,205 @@
 # NeuroSLAM
 
-Hybrid classical + learned visual SLAM in C++20.
-- **Inputs:** ORB, SuperPoint or DISK features, matched with a ratio test (or LightGlue for SuperPoint); Kinect or neural depth (Depth Anything V2-S or -B, FP32 / FP16 / INT8; MiDaS for comparison).
-- **SLAM:** keyframe PnP-RANSAC tracking, optionally refined (or replaced) by point-to-plane or point-to-point ICP on the depth, then a Ceres backend with local bundle adjustment, bag-of-words loop closure and pose-graph optimization.
-- **Runtime:** a threaded pipeline with bounded queues, fed by a webcam, a video file or a dataset replayed in real time; any source can be recorded to a video.
-- **Perception Studio:** a Qt6 GUI with live camera, depth and match views, a 3D OpenGL map, telemetry, run controls, map export and session files.
-- **Output and evaluation:** coloured point-cloud maps, plus in-tree evaluation (ATE, RPE, depth error, per-stage latency).
+**Hybrid classical + learned visual SLAM in C++20.** NeuroSLAM tracks a camera and builds a 3D map from RGB-D or
+colour-only input. It combines ORB, SuperPoint and DISK features, Depth Anything V2 depth, and a Ceres backend with
+bundle adjustment and loop closure. It ships a Qt6 GUI and an evaluation suite that measured every design choice on
+four TUM RGB-D sequences.
+
+![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C)
+![Windows x64](https://img.shields.io/badge/platform-Windows%20x64-0078D6)
+![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-1.24-005CED)
+![Qt 6](https://img.shields.io/badge/Qt-6-41CD52)
+![Tests](https://img.shields.io/badge/tests-87%20GoogleTest-6E6E6E)
+
+![Perception Studio replaying TUM fr3/long_office_household](docs/figures/studio.png)
+
+*Perception Studio replaying TUM fr3/long_office_household. The run uses ORB features, Kinect depth, local bundle
+adjustment and loop closure: 2,488 frames, 215 keyframes, 31 loop closures, 2.86 cm ATE. Middle column: camera with
+keypoints, depth, and matches against the keyframe. Right: the 3D map with the estimated and ground-truth
+trajectories, per-stage latency and pipeline counters.*
+
+## What it does
+
+- **Features:** ORB, SuperPoint or DISK. They are matched with a ratio test, or with LightGlue for SuperPoint.
+- **Depth:** the Kinect, or a depth network when there is no depth sensor. The networks are Depth Anything V2-S or -B, in FP32, FP16 or INT8; MiDaS runs for comparison only.
+- **Tracking:** keyframe-based PnP-RANSAC. ICP on the depth images can refine its poses or replace it.
+- **Backend:** local bundle adjustment, bag-of-words loop closure and pose-graph optimization (Ceres).
+- **Inputs:** TUM RGB-D sequences replayed in real time, a webcam, or a video file. Any source can be recorded to video.
+- **Runtime:** a threaded pipeline with bounded queues that drops frames at capture, like a live camera, when it falls behind.
+- **Perception Studio:** a Qt6 GUI with live camera, depth and match views, a 3D OpenGL map, telemetry, map export and session files.
+- **Evaluation:** ATE (SE(3) and Sim(3)), RPE, depth error against the Kinect, map accuracy, per-stage latency and memory.
 - **Neural models** run through ONNX Runtime on the CPU or any DirectX 12 GPU (DirectML), or, in a second build, on an NVIDIA GPU (CUDA).
 
-- Design, conventions and decision records: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- Phases, exit criteria and **measured results**: [docs/ROADMAP.md](docs/ROADMAP.md), which opens with what the original spec asked for and where each item is
-- Multi-sequence experiments and ablations: [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md)
+## How it works
 
-## Results at a glance (RTX 4050 Laptop)
+```mermaid
+flowchart LR
+    subgraph SRC["Sources"]
+        tum["TUM RGB-D replay<br/>colour + Kinect depth"]
+        cam["Webcam<br/>colour only"]
+        vid["Video file, MP4 / AVI<br/>colour only"]
+    end
+    subgraph PER["Perception, ONNX Runtime on the GPU"]
+        feat["Keypoints + descriptors<br/>ORB / SuperPoint / DISK"]
+        dep["Depth per pixel<br/>Kinect, or Depth Anything V2"]
+    end
+    subgraph TRK["Tracking, every frame"]
+        match["Match against the keyframe<br/>ratio test / LightGlue"]
+        pnp["PnP-RANSAC pose<br/>optional ICP refinement"]
+        kf{"New keyframe?<br/>moved 10 cm or 10°,<br/>or fewer than 150 inliers"}
+    end
+    subgraph BE["Backend, every keyframe"]
+        ba["Local bundle adjustment<br/>8-keyframe window"]
+        loop["Loop closure<br/>bag of words + PnP check"]
+        pg["Pose-graph optimization"]
+    end
+    traj["Trajectory<br/>TUM format"]
+    map["Point-cloud map<br/>voxel grid + outlier removal<br/>PLY / PCD"]
+    ev["Evaluation<br/>ATE, RPE, depth and map error"]
 
-**Odometry on TUM fr1/xyz**
+    SRC --> feat & dep
+    feat & dep --> match --> pnp --> kf
+    kf -- "no" --> traj
+    kf -- "yes" --> ba --> loop --> pg --> traj
+    pg --> map
+    traj & map --> ev
+```
 
-| Pipeline | ATE RMSE | Frame time p50 |
-|---|---|---|
-| ORB + Kinect depth, keyframes | 3.42 cm | 25 ms |
-| SuperPoint + Kinect depth, keyframes | 6.88 cm | 38 ms |
-| SuperPoint + Kinect depth, keyframes, `--depth-edge 0.02` | 3.11 cm | 35 ms |
-| SuperPoint + neural depth (RGB only) | 3.64 cm after Sim(3) scale alignment (11.1 cm without) | 77 ms |
+Every frame gets a pose from PnP against the current keyframe. Keyframes go to the backend: bundle adjustment over a
+sliding window, then a bag-of-words query for an earlier place. A candidate loop is verified with PnP (at least 50
+inliers) and added to a robust pose graph. Finally every frame's pose is re-expressed relative to its corrected
+keyframe. Without a depth sensor, the depth network gives each frame metric depth, and accuracy is reported after a
+Sim(3) fit because that depth is off in scale.
 
-**SLAM on TUM fr3/long_office_household** (one large loop)
+**Threaded runtime** (`neuroslam_run`, and the studio when frames may drop): one thread per stage, bounded queues in
+between. Only the capture queue drops frames, so the source is never slowed down and a slow GPU shows up as dropped
+frames, as it would with a live camera.
 
-| Pipeline | Odometry ATE | With backend (BA + loop closure) |
-|---|---|---|
-| ORB + Kinect depth | 16.96 cm | **2.86 cm** |
-| SuperPoint + Kinect depth, `--depth-edge 0.02` | 10.93 cm | **2.11 cm** |
-| SuperPoint + neural depth (RGB only), Sim(3) | 58.8 cm | 21.2 cm |
+```mermaid
+flowchart LR
+    S["Source thread<br/>TUM replay at 30 FPS,<br/>webcam or video"] --> Q1[["capture queue, 2 frames<br/>drops the oldest"]]
+    Q1 --> P["Perception thread<br/>features + depth on the GPU"]
+    P --> Q2[["queue, 2 frames<br/>blocks"]]
+    Q2 --> T["Tracking thread<br/>matching + PnP"]
+    T --> Q3[["keyframe queue, 64<br/>never drops"]]
+    Q3 --> K["Keyframe thread<br/>BA, loop closure, map"]
+```
 
-**Full system on four TUM sequences** (ATE RMSE in cm; sequential time per frame)
+**Modules** are static libraries with dependencies that point toward `core`. Algorithm modules never spawn threads,
+read files or include Qt, so every algorithm is tested on in-memory data.
 
-| Pipeline (BA + loop closure) | fr1/xyz | fr1/desk | fr2/xyz | fr3/office | ms / frame |
-|---|---|---|---|---|---|
-| SuperPoint + Kinect depth | 1.13 | 1.69 | 1.60 | 2.11 | 41 |
-| ORB + Kinect depth | 1.41 | 2.45 | 1.43 | 3.21 | 21 |
-| SuperPoint + neural depth (RGB only), Sim(3) | 1.72 | 7.27 | 4.33 | 21.15 | 90 |
+```mermaid
+graph TD
+    apps["apps<br/>neuroslam_vo, neuroslam_run,<br/>neuroslam_vocab, neuroslam_bench"]
+    studio["apps/studio<br/>Qt6 Perception Studio"]
+    runtime["runtime<br/>threads, queues, replay,<br/>webcam, video"]
+    backend["backend<br/>loop closure, local BA,<br/>pose graph"]
+    odometry["odometry<br/>PnP-RANSAC, ICP,<br/>keyframe tracking"]
+    features["features<br/>ORB, SuperPoint, DISK,<br/>ratio test, LightGlue"]
+    depth["depth<br/>Depth Anything V2, MiDaS"]
+    mapping["mapping<br/>clouds, filters, ICP"]
+    inference["inference<br/>ONNX Runtime: CPU,<br/>DirectML or CUDA"]
+    eval["eval<br/>ATE, RPE, depth metrics"]
+    io["io<br/>TUM reader, calibration,<br/>trajectories"]
+    core["core<br/>camera model, poses, frames"]
+
+    apps --> runtime & backend & depth & mapping & eval
+    studio --> runtime & backend & mapping & eval
+    runtime --> io & odometry
+    backend --> odometry
+    odometry --> features & mapping
+    features --> inference & core
+    depth --> inference
+    mapping --> core
+    eval --> core
+    io --> core
+```
+
+The design decisions behind each module are recorded as ADRs in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Screenshots and figures
+
+![Perception Studio without a depth sensor on TUM fr1/xyz](docs/figures/studio_rgb_only.png)
+
+*No depth sensor: SuperPoint features with Depth Anything V2-S depth on the GPU, plus bundle adjustment and loop
+closure, on TUM fr1/xyz. The run covers 792 frames with 100 keyframes and 36 loop closures, at 1.72 cm ATE after a
+Sim(3) fit. The depth panel shows the network's prediction.*
+
+<p align="center">
+  <img src="docs/figures/trajectory_fr3_office.png" width="49%" alt="Trajectories on fr3/long_office_household: odometry against BA and loop closure">
+  <img src="docs/figures/latency_vs_accuracy.png" width="49%" alt="Processing time per frame against ATE for every configuration">
+</p>
+
+*Left: on the 2,488-frame fr3/long_office_household loop, odometry alone drifts to 10.2 cm ATE; bundle adjustment and
+loop closure bring it to 1.9 cm (`scripts/plot_trajectory.py`). Right: time per frame against accuracy for every
+configuration in the experiments (`scripts/make_report.py`).*
+
+## Results
+
+Measured on four TUM RGB-D sequences on an RTX 4050 Laptop GPU, one sequential run per cell; ATE RMSE in cm. The full
+protocol, 160 runs and their caveats are in [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md).
+
+**The full system** (BA + loop closure):
+
+| Pipeline | fr1/xyz | fr1/desk | fr2/xyz | fr3/office | Mean | ms / frame |
+|---|---|---|---|---|---|---|
+| SuperPoint + Kinect depth | 1.13 | 1.69 | 1.60 | 2.11 | **1.63** | 41 |
+| ORB + Kinect depth | 1.41 | 2.45 | 1.43 | 3.21 | 2.13 | 21 |
+| SuperPoint + network depth (RGB only), Sim(3) | 1.72 | 7.27 | 4.33 | 21.15 | 8.62 | 90 |
 
 The Kinect rows use `--depth-edge 0.02`, which makes no difference once the backend runs.
-Removing loop closure roughly doubles the error (+99%); replacing neural depth with Kinect depth cuts RGB-only error by 79%.
 
-**LightGlue instead of the ratio test** (SuperPoint + Kinect depth, mean over the four sequences)
+**Every option measured against the default** (mean ATE over the four sequences; "Change" is the geometric mean over
+sequences):
 
-| Pipeline | Ratio test | LightGlue | LightGlue, 512 keypoints |
-|---|---|---|---|
-| Odometry | 6.88 cm, 21 ms | 6.04 cm (−18%), 55 ms | **5.11 cm (−25%)**, 39 ms |
-| BA + loop closure | 1.58 cm, 39 ms | 1.57 cm (−1%), 103 ms | 1.61 cm (+1%), 70 ms |
+| Option | Pipeline | Default → option | Change | ms / frame |
+|---|---|---|---|---|
+| No loop closure | Full RGB-D | | **+99%** | |
+| Kinect depth instead of the network | Full, colour + depth | 8.62 → 1.33 | **−79%** | |
+| LightGlue, 512 keypoints (Phase 8) | SuperPoint odometry | 6.88 → 5.11 | **−25%** | 21 → 39 |
+| LightGlue (Phase 8) | Full RGB-D | 1.58 → 1.57 | −1% | 39 → 103 |
+| Per-keyframe depth-scale alignment (Phase 9) | Full RGB-only | 8.62 → 9.10 | −5% (fr2/xyz −42%, fr1/desk +68%) | |
+| ICP refinement, point-to-plane (Phase 10) | ORB odometry | 6.70 → 7.36 | +21% | 11 → 46 |
+| ICP refinement, point-to-plane (Phase 10) | Full RGB-D | 1.63 → 1.89 | +18% | 41 → 74 |
+| Depth Anything V2-B instead of V2-S (Phase 10) | Full RGB-only | 8.62 → 6.84 | **−30%** | 90 → 159 |
+| DISK instead of SuperPoint (Phase 11) | Odometry | 6.88 → 5.53 | −18% | 21 → 68 |
+| DISK instead of SuperPoint (Phase 11) | Full RGB-D | 1.58 → 2.09 | +19% | 39 → 80 |
+| CUDA build instead of DirectML (Phase 11) | Full RGB-only | 8.62 → 8.70 | same accuracy | |
 
-LightGlue raises the inlier share from 67–78% to 74–88% and halves odometry error on fr1/desk. Once the backend runs, the
-gain disappears, and each matched pair costs about 40 ms on the GPU (20 ms at 512 keypoints). The ratio test therefore
-stays the default. For SuperPoint odometry without the backend, `--matcher lightglue --max-features 512` is the best option measured.
+**What the measurements say:**
+- **Loop closure matters most.** Removing it doubles the RGB-D error (+99%) and raises the RGB-only error by 52%.
+- **Learned features pay off in the full system, not in odometry.** SuperPoint beats ORB once the backend runs (1.63 vs 2.13 cm) at twice the time per frame.
+- **Without a depth sensor, the depth network is the dominant error.** It reads 1.2–1.6× too far, and its scale wanders 7–16% between keyframes. Kinect depth in the same system cuts the error by 79%. The larger V2-B network is the best colour-only option (−30%), at 1.8× the time and under a non-commercial licence.
+- **Better matching helps odometry, not the full system.** LightGlue and DISK both raise the inlier share (to 74–88% and 85–93%, from SuperPoint's 67–78%) and lower odometry error. With the backend running the gain disappears, and DISK accepted one wrong loop.
+- **ICP refinement fixes one sequence and hurts the rest.** It fixes SuperPoint's scale problem on fr1/xyz (6.88 → 2.39 cm) but drifts more in rotation elsewhere. ICP alone tracks every frame without features, at about twice ORB's error.
+- **GPU inference** (p50 on DirectML; CUDA in brackets):
 
-**Scale alignment for network depth (Phase 9):** chaining each keyframe's depth scale to the map's (`--depth-align 1`)
-cuts RGB-only SLAM error on the slow fr2/xyz by 42%, but raises it on the fast fr1/desk by 68%. The network's scale
-wanders by 7–16% between keyframes and comes back rather than drifting, so the chain's own errors win out. Alignment is off by default.
+  | Model | Time |
+  |---|---|
+  | SuperPoint | 9.6 ms (16.4 ms) |
+  | DISK | 58 ms |
+  | LightGlue, 1000 keypoints | 42 ms |
+  | Depth Anything V2-S | 39 ms (23 ms) |
 
-**ICP and other depth networks (Phase 10)** (mean ATE over the four sequences, cm)
+  FP16 halves SuperPoint's time on DirectML but makes Depth Anything 5–10× slower there; on CUDA, FP16 Depth Anything takes 15 ms.
+- **Real time:** ORB + Kinect + backend ran for 5 minutes at 30 FPS with no dropped frames and 11 ms p95 end-to-end latency. The colour-only path tracks about 18 FPS and drops the rest at capture.
+- **Video:** an H.264 MP4 recorded from fr1/xyz tracks like the original images (2.50 vs 2.35 cm, Sim(3)).
 
-| Pipeline | Default | Phase 10 option | Change |
-|---|---|---|---|
-| ORB odometry, Kinect depth | PnP: 6.70 | `--icp refine`: 7.36 | +21% |
-| Full RGB-D (SuperPoint, BA + loops) | PnP: 1.63 | `--icp refine`: 1.89 | +18% |
-| Full RGB-only, Sim(3) | V2-S depth: 8.62, 90 ms | `--depth-model da2-b`: 6.84, 159 ms | **−30%** |
+The defaults stay SuperPoint with the ratio test at 1000 keypoints, V2-S depth, no ICP and no scale alignment, on
+DirectML. Every alternative either lost accuracy in the full system or cost much more time; V2-B also has a
+non-commercial licence. [docs/ROADMAP.md](docs/ROADMAP.md) records each phase's exit criterion, tables and open
+findings.
 
-ICP refinement fixes SuperPoint's fr1/xyz scale problem but drifts more in rotation elsewhere, so it stays off; ICP alone
-tracks every frame without features, at about twice ORB's error. FP16 and INT8 models keep the accuracy, but only FP16
-SuperPoint is faster (4.2 vs 8.9 ms on the GPU); FP16 Depth Anything is about 5× slower on DirectML.
+## Project status
 
-**DISK, CUDA and video (Phase 11)** (mean ATE over the four sequences, cm)
+Complete: eleven phases, each ending in measured results. The roadmap opens with a table that maps every item of the
+original specification to where it is implemented. Not done:
+- EuRoC MAV and KITTI. KITTI was skipped and EuRoC was not downloaded.
+- IMU fusion, which needs IMU data such as EuRoC's.
+- A depth camera. None was available, so live tests used the laptop camera with network depth.
+- LightGlue for DISK.
 
-| Pipeline | Default | Phase 11 option | Change |
-|---|---|---|---|
-| Odometry, Kinect depth | SuperPoint: 6.88, 21 ms | `--features disk`: 5.53, 68 ms | −18% |
-| Full RGB-D (BA + loops) | SuperPoint: 1.58, 39 ms | `--features disk`: 2.09, 80 ms | +19% |
-| Full RGB-only, Sim(3) | DirectML build: 8.62 | CUDA build: 8.70 | same accuracy |
-
-DISK has the cleanest matches (85–93% inliers) but accepted one wrong loop on fr3/office, which cost it the full
-system. On CUDA, Depth Anything runs 1.7–2× faster than on DirectML and FP16 Depth Anything 25× faster (15 vs 378 ms),
-but SuperPoint is 1.7× slower. An H.264 MP4 of fr1/xyz tracks like its PNGs (2.50 vs 2.35 cm, Sim(3)).
-Live, the laptop camera with network depth ran SuperPoint + BA + loops for 30 s: 8.5 FPS tracked, 13 keyframes and
-9 loops, with 46% of the tracked frames lost (one run, while the GPU was busy with an experiment; no ground truth).
-
-**Threaded runtime:** ORB + Kinect + backend ran for 5 minutes at 30 FPS with 0 dropped frames and 11 ms p95 end-to-end latency. The camera-free path (network depth) tracks about 18 FPS and drops the rest at capture.
-
-Depth Anything V2-S inference takes 34 ms on the GPU and 207–920 ms on the CPU (518×392), depending on the session: the laptop's CPU speed varies between runs.
-See the roadmap for the full tables, open findings and caveats.
-
-## Layout
-
-```
-src/core        camera model + back-projection, pose types, frames, timestamp association, latency stats
-src/io          TUM RGB-D reader, TUM trajectory format
-src/inference   ONNX Runtime session wrapper (CPU / DirectML, or CUDA in the msvc-cuda build)
-src/features    ORB, SuperPoint and DISK (ONNX), matchers: ratio test (binary or float descriptors), LightGlue (ONNX)
-src/depth       depth networks (ONNX): Depth Anything V2-S / -B (FP32, FP16, INT8), MiDaS v2.1 small
-src/odometry    PnP-RANSAC pose estimation, keyframe-based RGB-D odometry, ICP refinement or ICP-only tracking
-src/mapping     point clouds from RGB-D, voxel grid, statistical and radius outlier removal, ICP
-                (point-to-point, point-to-plane), PLY/PCD export
-src/eval        ATE (SE3 / Sim3), RPE, depth metrics
-src/backend     BoW vocabulary + loop detection, local bundle adjustment, pose graph (Ceres)
-src/runtime     threads, bounded queues, paced dataset replay, webcam and video-file sources, video writer
-apps/           neuroslam_vo (sequential run + evaluate), neuroslam_run (threaded runtime),
-                neuroslam_vocab (train a vocabulary), neuroslam_bench (model latency and memory, CPU vs GPU,
-                FP32 / FP16 / INT8; depth-model accuracy with --depth-eval)
-apps/studio/    neuroslam_studio: Qt6 Perception Studio (GUI) and its Qt-free run engine
-config/         camera calibration files (OpenCV format)
-tests/          GoogleTest unit tests; model/dataset tests skip when files are absent
-scripts/        fetch_deps.ps1: ONNX Runtime + DirectML + models (pinned versions and hashes); -Cuda for the CUDA build;
-                convert_models.py: FP16 and INT8 variants of SuperPoint and Depth Anything V2-S;
-                run_experiments.py + make_report.py: the experiment matrix (Phases 7-11) and report
-docs/           ARCHITECTURE.md, ROADMAP.md, EXPERIMENTS.md (multi-sequence results), figures/
-```
+The code is Windows x64 only (MSVC, DirectML), and all four test sequences are indoor TUM Kinect v1 data.
 
 ## Build (Windows x64, MSVC)
 
@@ -127,27 +214,18 @@ cmake --build --preset release
 ctest --preset release
 ```
 
-Dependencies are release-only (`x64-windows-release` triplet), so build `Release` or
-`RelWithDebInfo`, not `Debug` (ADR-001).
+Dependencies are release-only (`x64-windows-release` triplet), so build `Release` or `RelWithDebInfo`, not `Debug`
+(ADR-001).
 
-The FP16 and INT8 model variants are converted locally, with Python tools kept in their own virtual
-environment (the tests and the benchmark skip the variants that are missing):
-
-```powershell
-python -m venv --system-site-packages third_party\pytools
-third_party\pytools\Scripts\python -m pip install onnx==1.23.2 onnxruntime==1.32.0
-third_party\pytools\Scripts\python scripts\convert_models.py   # writes models\*_fp16.onnx and *_int8.onnx
-```
-
-The Perception Studio needs Qt 6.5+ (msvc2022_64, with the OpenGL module), for example from the
-Qt online installer. Point CMake at it once; without Qt everything else still builds:
+The **Perception Studio** needs Qt 6.5+ (msvc2022_64, with the OpenGL module), for example from the Qt online
+installer. Point CMake at it once; without Qt everything else still builds:
 
 ```powershell
 cmake --preset msvc -DNEUROSLAM_QT_DIR=C:/Qt/6.8.3/msvc2022_64   # or set the QT_DIR environment variable
 cmake --build --preset release                                    # windeployqt copies the Qt DLLs
 ```
 
-CUDA instead of DirectML is a second build next to the first (ADR-021). It needs an NVIDIA GPU with a recent
+**CUDA** instead of DirectML is a second build next to the first (ADR-021). It needs an NVIDIA GPU with a recent
 driver, and Python with pip to unpack NVIDIA's CUDA 12 and cuDNN 9 DLLs (about 1.7 GB of downloads, 2.3 GB on disk):
 
 ```powershell
@@ -155,6 +233,15 @@ powershell -ExecutionPolicy Bypass -File scripts\fetch_deps.ps1 -Cuda
 cmake --preset msvc-cuda                  # builds into build\msvc-cuda; --device cuda is its default
 cmake --build --preset release-cuda
 ctest --preset release-cuda
+```
+
+**FP16 and INT8** model variants are converted locally, with Python tools kept in their own virtual environment (the
+tests and the benchmark skip the variants that are missing):
+
+```powershell
+python -m venv --system-site-packages third_party\pytools
+third_party\pytools\Scripts\python -m pip install onnx==1.23.2 onnxruntime==1.32.0
+third_party\pytools\Scripts\python scripts\convert_models.py   # writes models\*_fp16.onnx and *_int8.onnx
 ```
 
 ## Run
@@ -181,7 +268,7 @@ $bin = "build\msvc\apps\Release"
 & $bin\neuroslam_bench.exe data\rgbd_dataset_freiburg1_xyz --depth-eval results\depth.json   # depth models vs Kinect
 ```
 
-Perception Studio (GUI): pick a sequence or webcam, features, matcher, depth source and backend, then Start.
+**Perception Studio:** pick a sequence or webcam, features, matcher, depth source and backend, then Start.
 "Process every frame" reproduces `neuroslam_vo` exactly; unticked, frames are dropped like a live camera.
 
 ```powershell
@@ -194,9 +281,16 @@ Perception Studio (GUI): pick a sequence or webcam, features, matcher, depth sou
     --drop-frames --autorun --save-session results\webcam.json --quit-when-done
 ```
 
-Multi-sequence experiments (Phases 7–11): `python scripts/run_experiments.py --rerun`, then `python scripts/make_report.py`
-(writes `docs/EXPERIMENTS.md` and `docs/figures/`). The published metrics are committed in `results/phase7/`,
-so `make_report.py` also works on its own.
+**Experiments** (Phases 7–11): `python scripts/run_experiments.py --rerun`, then `python scripts/make_report.py`
+(writes `docs/EXPERIMENTS.md` and `docs/figures/`). The published metrics are committed in `results/phase7/`, so
+`make_report.py` also works on its own. `scripts/plot_trajectory.py` draws trajectories against ground truth.
+
+For TUM data the calibration is chosen from the folder name (`freiburg1/2/3`). Live cameras and videos take an
+OpenCV calibration file. Trajectories are written in TUM format, so TUM's official `evaluate_ate.py` can cross-check
+them.
+
+<details>
+<summary><b>All command-line options</b></summary>
 
 `neuroslam_vo` options:
 - `--features orb|superpoint|disk`, `--depth sensor|neural`, `--device cpu|dml|cuda` (default: the build's GPU), `--models DIR`.
@@ -229,11 +323,45 @@ so `make_report.py` also works on its own.
 - `--fps F` (a video's own rate by default), `--duration S`, `--pingpong`, `--no-pacing`
 - `--capture-queue N`: 1 gives the lowest latency when perception is slower than the camera.
 
-For TUM data the calibration is chosen from the folder name (`freiburg1/2/3`). Live cameras take an
-OpenCV calibration file. Trajectories are written in TUM format, so TUM's official
-`evaluate_ate.py` can cross-check them.
+</details>
 
-## Third-party models and licences
+<details>
+<summary><b>Repository layout</b></summary>
+
+```
+src/core        camera model + back-projection, pose types, frames, timestamp association, latency stats
+src/io          TUM RGB-D reader, TUM trajectory format
+src/inference   ONNX Runtime session wrapper (CPU / DirectML, or CUDA in the msvc-cuda build)
+src/features    ORB, SuperPoint and DISK (ONNX), matchers: ratio test (binary or float descriptors), LightGlue (ONNX)
+src/depth       depth networks (ONNX): Depth Anything V2-S / -B (FP32, FP16, INT8), MiDaS v2.1 small
+src/odometry    PnP-RANSAC pose estimation, keyframe-based RGB-D odometry, ICP refinement or ICP-only tracking
+src/mapping     point clouds from RGB-D, voxel grid, statistical and radius outlier removal, ICP
+                (point-to-point, point-to-plane), PLY/PCD export
+src/eval        ATE (SE3 / Sim3), RPE, depth metrics
+src/backend     BoW vocabulary + loop detection, local bundle adjustment, pose graph (Ceres)
+src/runtime     threads, bounded queues, paced dataset replay, webcam and video-file sources, video writer
+apps/           neuroslam_vo (sequential run + evaluate), neuroslam_run (threaded runtime),
+                neuroslam_vocab (train a vocabulary), neuroslam_bench (model latency and memory, CPU vs GPU,
+                FP32 / FP16 / INT8; depth-model accuracy with --depth-eval)
+apps/studio/    neuroslam_studio: Qt6 Perception Studio (GUI) and its Qt-free run engine
+config/         camera calibration files (OpenCV format)
+tests/          GoogleTest unit tests; model/dataset tests skip when files are absent
+scripts/        fetch_deps.ps1: ONNX Runtime + DirectML + models (pinned versions and hashes); -Cuda for the CUDA build;
+                convert_models.py: FP16 and INT8 variants of SuperPoint and Depth Anything V2-S;
+                run_experiments.py + make_report.py: the experiment matrix (Phases 7-11) and report;
+                plot_trajectory.py: trajectories against ground truth
+docs/           ARCHITECTURE.md, ROADMAP.md, EXPERIMENTS.md (multi-sequence results), figures/
+```
+
+</details>
+
+## Documentation
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): module boundaries, data flow, conventions and 22 decision records (ADRs).
+- [docs/ROADMAP.md](docs/ROADMAP.md): the spec-coverage table, then each phase's goal, exit criterion and measured results.
+- [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md): 160 runs on four sequences, findings, ablations and caveats.
+
+## Third-party models, data and licences
 
 Fetched by `scripts/fetch_deps.ps1`, never committed:
 
@@ -252,3 +380,6 @@ Qt 6 (LGPL-3.0) is linked dynamically and deployed next to the studio by `windep
 Built by vcpkg: OpenCV (Apache-2.0), Eigen (MPL-2.0), Ceres Solver (Apache-2.0) with glog/gflags
 (BSD-3-Clause) and METIS (Apache-2.0), nanoflann (BSD-2-Clause), GoogleTest (BSD-3-Clause).
 Loop-closure vocabularies are trained locally with `neuroslam_vocab` and live in `models/` (not committed).
+
+The screenshots and results use the [TUM RGB-D benchmark](https://cvg.cit.tum.de/data/datasets/rgbd-dataset)
+(Sturm et al., IROS 2012), licensed CC BY 4.0.
