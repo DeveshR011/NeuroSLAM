@@ -10,6 +10,7 @@ four TUM RGB-D sequences.
 ![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-1.24-005CED)
 ![Qt 6](https://img.shields.io/badge/Qt-6-41CD52)
 ![Tests](https://img.shields.io/badge/tests-87%20GoogleTest-6E6E6E)
+[![License: MIT](https://img.shields.io/badge/license-MIT-yellow)](LICENSE)
 
 ![Perception Studio replaying TUM fr3/long_office_household](docs/figures/studio.png)
 
@@ -353,6 +354,11 @@ docs/           ARCHITECTURE.md, ROADMAP.md, EXPERIMENTS.md (multi-sequence resu
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): module boundaries, data flow, conventions and 22 decision records (ADRs).
 - [docs/ROADMAP.md](docs/ROADMAP.md): the spec-coverage table, then each phase's goal, exit criterion and measured results.
 - [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md): 160 runs on four sequences, findings, ablations and caveats.
+
+## License
+
+NeuroSLAM's own code is released under the [MIT License](LICENSE). The models, libraries and data below keep their
+own licences. Two of the models are for non-commercial use only: SuperPoint, and Depth Anything V2-B.
 
 ## Third-party models, data and licences
 
